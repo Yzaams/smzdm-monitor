@@ -1,32 +1,5 @@
 {
-  "items": [
-    {
-      "name": "4T NAS 机械硬盘",
-      "match_mode": "keyword",
-      "ref_price": 900,
-      "mode": "auto",
-      "added_at": "2026-12-22",
-      "updated_at": "2026-12-22"
-    },
-    {
-      "name": "酷态科 6号电能卡片Air 90W 双C口氮化镓充电器",
-      "match_mode": "model",
-      "ref_price": null,
-      "mode": "auto",
-      "added_at": "2026-12-22",
-      "anchor_title": "酷态科 6号氮化镓电能卡片Air充电器头超薄双口90W",
-      "anchor_url": "https://www.smzdm.com/p/184511627/"
-    },
-    {
-      "name": "酷态科 15号电能卡AIR 移动电源 15000毫安",
-      "match_mode": "model",
-      "ref_price": null,
-      "mode": "auto",
-      "added_at": "2026-12-22",
-      "anchor_title": "酷态科 15号电能卡AIR 移动电源 15000毫安",
-      "anchor_url": "https://www.smzdm.com/p/188120443/"
-    }
-  ],
+  "items": [],
   "notified": {
     "https://www.smzdm.com/p/187543499/": {
       "title": "万新 1.67非球面树脂镜片+9051眉线框超轻钛架（来架免费加工）",
