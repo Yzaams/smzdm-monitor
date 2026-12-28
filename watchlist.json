@@ -7,6 +7,13 @@
       "ref_price": null,
       "mode": "auto",
       "added_at": "2026-12-29"
+    },
+    {
+      "name": "4T机械硬盘",
+      "match_mode": "keyword",
+      "ref_price": null,
+      "mode": "auto",
+      "added_at": "2026-12-29"
     }
   ],
   "notified": {
