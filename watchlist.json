@@ -1,5 +1,14 @@
 {
-  "items": [],
+  "items": [
+    {
+      "name": "酷态科 6号 Air 充电器",
+      "query": "酷态科 6号 Air 充电器",
+      "match_mode": "model",
+      "ref_price": null,
+      "mode": "auto",
+      "added_at": "2026-12-29"
+    }
+  ],
   "notified": {
     "https://www.smzdm.com/p/187543499/": {
       "title": "万新 1.67非球面树脂镜片+9051眉线框超轻钛架（来架免费加工）",
@@ -133,16 +142,5 @@
       "raw_price": "¥759.2",
       "at": "2026-12-24 02:29"
     }
-  },
-  "pending": {
-    "type": "model_select",
-    "query": "酷态克6air",
-    "ref_price": null,
-    "mode": "auto",
-    "options": [
-      "酷态科 6号 Air 充电器",
-      "酷态科 6号 Air 三体联名版 充电器"
-    ],
-    "expires_at": 1798478289
   }
 }
