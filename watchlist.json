@@ -1,0 +1,164 @@
+{
+  "items": [
+    {
+      "name": "4T NAS 机械硬盘",
+      "match_mode": "keyword",
+      "ref_price": 900,
+      "mode": "auto",
+      "added_at": "2026-12-22",
+      "updated_at": "2026-12-22"
+    },
+    {
+      "name": "酷态科 6号电能卡片Air 90W 双C口氮化镓充电器",
+      "match_mode": "model",
+      "ref_price": null,
+      "mode": "auto",
+      "added_at": "2026-12-22",
+      "anchor_title": "酷态科 6号氮化镓电能卡片Air充电器头超薄双口90W",
+      "anchor_url": "https://www.smzdm.com/p/184511627/"
+    },
+    {
+      "name": "酷态科 15号电能卡AIR 移动电源 15000毫安",
+      "match_mode": "model",
+      "ref_price": null,
+      "mode": "auto",
+      "added_at": "2026-12-22",
+      "anchor_title": "酷态科 15号电能卡AIR 移动电源 15000毫安",
+      "anchor_url": "https://www.smzdm.com/p/188120443/"
+    }
+  ],
+  "notified": {
+    "https://www.smzdm.com/p/187543499/": {
+      "title": "万新 1.67非球面树脂镜片+9051眉线框超轻钛架（来架免费加工）",
+      "price": "72元",
+      "raw_price": "¥ 72",
+      "at": "2026-12-17 09:16"
+    },
+    "https://www.smzdm.com/p/187920664/": {
+      "title": "绿联 指尖湃 70W氮化镓充电器 PD快充 黑色",
+      "price": "64.67元",
+      "raw_price": "¥64.67",
+      "at": "2026-12-18 17:05"
+    },
+    "https://www.smzdm.com/p/185207220/": {
+      "title": "西部数据 WD40EFZZ CMR垂直记录 4TB 3.5英寸 NAS机械硬盘",
+      "price": "1126元",
+      "raw_price": "¥1126",
+      "at": "2026-12-18 17:10"
+    },
+    "https://www.smzdm.com/p/187843866/": {
+      "title": "航嘉 140W氮化镓三合一多口快充充电器",
+      "price": "123.9元",
+      "raw_price": "¥123.9",
+      "at": "2026-12-18 19:50"
+    },
+    "https://www.smzdm.com/p/175780637/": {
+      "title": "航嘉 140W大功率 氮化镓充电器 三口快充头",
+      "price": "115元",
+      "raw_price": "¥115（需用券）",
+      "at": "2026-12-18 19:50"
+    },
+    "https://www.smzdm.com/p/176082213/": {
+      "title": "航嘉 高能S140Pro140W氮化镓充电器多口PD快充适用于iPhone17promax苹果16小米华为笔记本电脑充电头",
+      "price": "133.6元",
+      "raw_price": "¥133.6",
+      "at": "2026-12-18 19:50"
+    },
+    "https://www.smzdm.com/p/175745669/": {
+      "title": "航嘉 140W大功率 氮化镓充电器 三口快充头",
+      "price": "135元",
+      "raw_price": "¥135",
+      "at": "2026-12-18 19:50"
+    },
+    "https://www.smzdm.com/p/175650730/": {
+      "title": "航嘉 140W大功率 氮化镓充电器 三口快充头",
+      "price": "135元",
+      "raw_price": "¥135",
+      "at": "2026-12-18 19:50"
+    },
+    "https://www.smzdm.com/p/184511627/": {
+      "watch_name": "酷态科 6号电能卡片Air 90W 双C口氮化镓充电器",
+      "title": "酷态科 6号电能卡片Air 超薄氮化镓充电器 双口90W",
+      "price": "81.96元",
+      "raw_price": "¥81.96",
+      "at": "2026-12-19 05:29"
+    },
+    "https://www.smzdm.com/p/182732445/": {
+      "watch_name": "酷态科 15号电能卡AIR 移动电源 15000毫安",
+      "title": "酷态科 15号电能卡AIR 移动电源 15000mAh",
+      "price": "163.2元",
+      "raw_price": "¥163.2（需用券）",
+      "at": "2026-12-19 05:29"
+    },
+    "https://www.smzdm.com/p/187287736/": {
+      "watch_name": "4T NAS 机械硬盘",
+      "title": "希捷 酷狼 ST4000NT001 4TB NAS机械硬盘",
+      "price": "799元",
+      "raw_price": "¥799",
+      "at": "2026-12-19 05:29"
+    },
+    "https://www.smzdm.com/p/188005916/": {
+      "watch_name": "绿联 速显充 160W 氮化镓充电器 PD快充多口充电头",
+      "title": "绿联 160W氮化镓多口充电器套装 PPS/PD100/140W",
+      "price": "193.8元",
+      "raw_price": "¥193.8（需用券）",
+      "at": "2026-12-19 05:29"
+    },
+    "https://www.smzdm.com/p/188021819/": {
+      "watch_name": "航嘉 高能S140 Pro 140W 氮化镓充电头",
+      "title": "航嘉 高能S140 Pro 氮化镓充电器 140W",
+      "price": "151.05元",
+      "raw_price": "¥151.05",
+      "at": "2026-12-19 11:21"
+    },
+    "https://www.smzdm.com/p/188066284/": {
+      "watch_name": "酷态科 6号电能卡片Air 90W 双C口氮化镓充电器",
+      "title": "酷态科 6号电能卡片Air 三体版 90W氮化镓充电器 透明色 单体版",
+      "price": "113.05元",
+      "raw_price": "¥113.05",
+      "at": "2026-12-23 08:56"
+    },
+    "https://www.smzdm.com/p/188053603/": {
+      "watch_name": "酷态科 15号电能卡AIR 移动电源 15000毫安",
+      "title": "酷态科 15号电能卡AIR 移动电源 15000毫安",
+      "price": "191.78元",
+      "raw_price": "¥191.78",
+      "at": "2026-12-20 07:40"
+    },
+    "https://www.smzdm.com/p/188090884/": {
+      "watch_name": "4T NAS 机械硬盘",
+      "title": "希捷 酷狼 ST4000NT001 NAS机械硬盘 4TB",
+      "price": "799元",
+      "raw_price": "¥799",
+      "at": "2026-12-21 08:13"
+    },
+    "https://www.smzdm.com/p/188120443/": {
+      "watch_name": "酷态科 15号电能卡AIR 移动电源 15000毫安",
+      "title": "酷态科 15号电能卡Air 移动电源 15000毫安",
+      "price": "190元",
+      "raw_price": "¥190",
+      "at": "2026-12-22 06:49"
+    },
+    "https://www.smzdm.com/p/188228434/": {
+      "watch_name": "酷态科 15号电能卡AIR 移动电源 15000毫安",
+      "title": "酷态科 15号电能卡AIR 移动电源 15000毫安",
+      "price": "199.41元",
+      "raw_price": "¥199.41",
+      "at": "2026-12-24 02:29"
+    },
+    "https://www.smzdm.com/p/188290731/": {
+      "watch_name": "酷态科 15号电能卡AIR 移动电源 15000毫安",
+      "title": "酷态科 15号电能卡AIR 移动电源 15000毫安",
+      "price": "178.9元",
+      "raw_price": "¥178.9",
+      "at": "2026-12-23 17:25"
+    },
+    "https://www.smzdm.com/p/157431277/": {
+      "watch_name": "4T NAS 机械硬盘",
+      "title": "希捷 酷狼 NAS硬盘 4TB 256MB 机械硬盘 CMR垂直 3.5英寸 ST4000VN006",
+      "price": "759.2元",
+      "raw_price": "¥759.2",
+      "at": "2026-12-24 02:29"
+    }
+  }
+}

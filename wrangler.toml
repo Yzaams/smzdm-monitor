@@ -1,0 +1,18 @@
+# Cloudflare Workers Builds 配置（用于绑定 GitHub 自动部署 cf_worker.js）
+name = "smzdm-monitor"
+main = "cf_worker.js"
+compatibility_date = "2026-12-14"
+preview_urls = false
+
+[observability]
+enabled = true
+
+[vars]
+GITHUB_REPO = "Yzaams/smzdm-monitor"
+GITHUB_BRANCH = "main"
+
+# 所有 API Key / Token / Chat ID 请在 Cloudflare 控制台改为 Secret（Encrypted）类型，
+# 不要使用 Plaintext（否则 wrangler deploy 会覆盖删除）：
+#   GLM_API_KEY / DEEPSEEK_API_KEY / SILICONFLOW_API_KEY
+#   TG_BOT_TOKEN / TG_CHAT_ID / TG_WEBHOOK_SECRET
+#   GITHUB_TOKEN
