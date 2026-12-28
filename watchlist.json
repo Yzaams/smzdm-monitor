@@ -14,6 +14,13 @@
       "ref_price": null,
       "mode": "auto",
       "added_at": "2026-12-29"
+    },
+    {
+      "name": "电视 4K 大于等于55寸",
+      "match_mode": "keyword",
+      "ref_price": 2500,
+      "mode": "strict",
+      "added_at": "2026-12-29"
     }
   ],
   "notified": {
