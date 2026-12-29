@@ -21,6 +21,14 @@
       "ref_price": 2500,
       "mode": "strict",
       "added_at": "2026-12-29"
+    },
+    {
+      "name": "TCL 雀6 电视",
+      "query": "TCL 雀6 电视",
+      "match_mode": "model",
+      "ref_price": null,
+      "mode": "auto",
+      "added_at": "2026-12-29"
     }
   ],
   "notified": {
@@ -170,15 +178,5 @@
       "raw_price": "¥1390.52",
       "at": "2026-12-29 15:50"
     }
-  },
-  "pending": {
-    "type": "model_select",
-    "query": "TCL 雀6",
-    "ref_price": null,
-    "mode": "auto",
-    "options": [
-      "TCL 雀6 电视"
-    ],
-    "expires_at": 1798558814
   }
 }
