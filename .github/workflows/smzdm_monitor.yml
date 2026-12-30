@@ -56,6 +56,10 @@ jobs:
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
           SMZDM_COOKIE: ${{ secrets.SMZDM_COOKIE }}
+          SMZDM_SIGN_KEY: ${{ secrets.SMZDM_SIGN_KEY }}
+          SMZDM_USER_AGENT: ${{ secrets.SMZDM_USER_AGENT }}
+          SMZDM_CLIENT_PLATFORM: ${{ secrets.SMZDM_CLIENT_PLATFORM }}
+          SMZDM_APP_VERSION: ${{ secrets.SMZDM_APP_VERSION }}
           CHECK_ITEM: ${{ github.event.inputs.check_item }}
           SEARCH_REQUEST: ${{ github.event.inputs.search_request }}
           SEARCH_INTERVAL_SECONDS: '60'

@@ -39,7 +39,11 @@ requirements-dev.txt        # 测试依赖
 | `GLM_API_KEY` | 否 | 智谱 GLM API Key，备用模型 |
 | `TG_BOT_TOKEN` | 是 | Telegram Bot Token |
 | `TG_CHAT_ID` | 是 | 接收提醒的 Telegram Chat ID |
-| `SMZDM_COOKIE` | 否 | 什么值得买搜索 Cookie，用于降低触发验证码概率 |
+| `SMZDM_COOKIE` | 否 | 什么值得买 Web 搜索 Cookie，用于降低触发验证码概率 |
+| `SMZDM_SIGN_KEY` | 否 | 可选 App API 签名 key；与 `SMZDM_USER_AGENT` 同时配置时优先走 App API，失败自动回退 Web 抓取 |
+| `SMZDM_USER_AGENT` | 否 | 可选 App API `User-Agent`（需与平台及版本匹配） |
+| `SMZDM_CLIENT_PLATFORM` | 否 | 可选 App API 平台（`iphone` / `android`，默认 `iphone`） |
+| `SMZDM_APP_VERSION` | 否 | 可选 App API 版本号（默认 `11.1.70`） |
 | `SMZDM_BROWSER` | 否 | 无头浏览器路径（默认自动探测 Chrome/Chromium/Edge），搜索触发 WAF 校验时用于执行 JS 验证 |
 | `SEARCH_INTERVAL_SECONDS` | 否 | B 路关键词搜索间隔，默认 60 秒 |
 | `SOFT_DEADLINE_SECONDS` | 否 | 单轮任务软截止时间，默认 1500 秒（25 分钟） |
@@ -97,7 +101,7 @@ Telegram 中直接给 Bot 发消息：
 
 - `notified` 记录已推送成功的爆料 URL、报价与时间（保留 30 天），在 Telegram 发送成功后**立即写入**，发送失败不会记录；同一链接同一报价不会重复推送，若原爆料被编辑修改了报价（同链接不同价格）会按新结果重新通知。
 - 通知策略：录入/查价时若查到有效报价会返回一次当前行情，没有有效报价时明确回复“目前商品无好价爆料”；后续定时监控只有出现新的有效好价才推送，不会每轮发送空通知；删除监控请手动发送“删掉 xxx”或清空清单。
-- 时效过滤：仅保留 72 小时内且能解析出爆料时间的爆料（兼容跨年 `YY-MM-DD` 时间格式），时间缺失或无法解析的旧帖会被剔除；好价提醒包含标题、到手价、爆料时间与链接，不再附带模型核价详情。
+- 时效过滤：仅保留 72 小时内且能解析出爆料时间的爆料（兼容跨年 `YY-MM-DD` 时间格式），时间缺失或无法解析的旧帖会被剔除；推送前会尝试抓取命中项的好价详情页（`__NUXT_DATA__` 与购买步骤 DOM），补全商品图、优惠原文、商家、值率、领券链接及直达购买/评论链接，按单条图文卡片发送（`sendPhoto`，无图或失败自动回退 `sendMessage` HTML 卡片）。
 
 ## 本地开发
 
@@ -119,7 +123,8 @@ VS Code 中按 `Ctrl+Shift+B` 可运行 `scripts/vscode-push.py` 一键提交并
 
 ## 运行机制说明
 
-- 每轮任务先抓取 A 路好价流（精选页多翻页 + 发现 JSON 流）；如果本地候选不足 3 条，再按 `SEARCH_INTERVAL_SECONDS` 间隔执行 B 路关键词搜索（最多 15 次）。搜索遇到站点 WAF 的 202 校验页时，会自动用无头浏览器（Chrome/Chromium/Edge）执行 JS 校验后解析新版搜索页卡片；运行环境没有浏览器时记录警告并跳过该关键词。
+- 每轮任务先抓取 A 路好价流：配置 `SMZDM_SIGN_KEY` 与 `SMZDM_USER_AGENT` 时优先走 App API 核心榜单（`综合榜-全部`、`综合榜-电脑数码`），否则或失败时回退到 Web 精选页 + 发现 JSON 流。若本地候选不足 3 条（或为泛需求关键词），再按 `SEARCH_INTERVAL_SECONDS` 间隔执行 B 路关键词搜索（最多 15 次），同样优先 App API、失败回退 Web 搜索与无头浏览器。
+- 筛选阶段支持三项增强：App API 候选自动附带社区热度（值/不值/评论/收藏）供大模型核价；`mode == "strict"` 且纯数值价格 `<= ref_price`、无风险词并通过型号/变体校验的条目可免 LLM 直推（模型故障时仍会推送）；被上限（+20% 内）或模型拦下的接近候选会输出 `[near-miss]` 日志便于复盘。
 - 关键词粗筛只负责从好价流里圈出少量候选；配件/定金/型号是否匹配等语义判断全部交给大模型。
 - 所有等待与重试都受 `SOFT_DEADLINE_SECONDS` 约束，避免超过工作流超时被强制终止。
 - TG `/add` 录入采用交互式型号确认：Worker 调用模型识别标准子型号（可结合 DeepSeek 联网参考）写入 `watchlist.json` 的 `pending`（10 分钟过期）；用户回复编号确认后写入监控并触发 `check_item` 回查一次当前价。`/watch` 泛需求监控会立即写入清单并触发 `search_request` 返回当前相关行情预览。

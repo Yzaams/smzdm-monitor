@@ -6,6 +6,7 @@ import requests
 from .http_client import HTTP
 
 TELEGRAM_MESSAGE_LIMIT = 3800
+TELEGRAM_CAPTION_LIMIT = 1000
 
 
 class TelegramError(Exception):
@@ -45,6 +46,7 @@ def send_tg_message(
     text: str,
     *,
     disable_preview: bool = True,
+    parse_mode: str | None = None,
     http: requests.Session | None = None,
     timeout: int = 20,
 ) -> int:
@@ -61,6 +63,7 @@ def send_tg_message(
                     "chat_id": chat_id,
                     "text": chunk,
                     "disable_web_page_preview": disable_preview,
+                    **({"parse_mode": parse_mode} if parse_mode else {}),
                 },
                 timeout=timeout,
             )
@@ -75,3 +78,37 @@ def send_tg_message(
                 f"Telegram 发送失败 ({status}，第 {index}/{len(chunks)} 段): {body}"
             )
     return len(chunks)
+
+def send_tg_photo(
+    bot_token: str,
+    chat_id: str,
+    photo_url: str,
+    caption: str = "",
+    *,
+    parse_mode: str | None = None,
+    http: requests.Session | None = None,
+    timeout: int = 20,
+) -> bool:
+    """发送带商品图与 caption 的 Telegram 卡片；失败时返回 False 以便调用方回退纯文本发送。"""
+    if not bot_token or not chat_id or not (photo_url or "").startswith("http"):
+        return False
+    if len(caption or "") > TELEGRAM_CAPTION_LIMIT:
+        return False
+    payload: dict[str, str] = {
+        "chat_id": chat_id,
+        "photo": photo_url,
+    }
+    if caption:
+        payload["caption"] = caption
+    if parse_mode:
+        payload["parse_mode"] = parse_mode
+    client = http or HTTP
+    try:
+        resp = client.post(
+            f"https://api.telegram.org/bot{bot_token}/sendPhoto",
+            json=payload,
+            timeout=timeout,
+        )
+    except requests.RequestException:
+        return False
+    return bool(getattr(resp, "ok", False))

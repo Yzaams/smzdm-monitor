@@ -1,6 +1,7 @@
 """监控主流程：抓取候选 → 模型核价 → 推送提醒 → 记录通知状态。"""
 from __future__ import annotations
 
+import html
 import json
 import logging
 import os
@@ -20,15 +21,17 @@ from .llm import (
     parse_json_object,
     run_llm,
 )
-from .notify import send_tg_message
+from .notify import TELEGRAM_CAPTION_LIMIT, send_tg_message, send_tg_photo
 from .smzdm import (
     MAX_CANDIDATES_PER_ITEM,
     MAX_DEAL_AGE_HOURS,
     _match_keywords_local,
     _match_keywords_local_any,
+    fetch_deal_detail,
     fetch_smzdm_feed_pool,
     is_deal_within_max_age,
     is_model_variant_compatible,
+    keyword_tokens,
     search_smzdm_keyword,
 )
 from .watchlist import (
@@ -49,10 +52,12 @@ __all__ = [
     "NOTIFIED_RETENTION_DAYS",
     "analyze_search_candidates_with_llm",
     "format_alert_message",
+    "format_deal_card_html",
     "format_keyword_preview",
     "format_snapshot_message",
     "handle_search_request",
     "main",
+    "split_strict_direct_hits",
     "summarize_current_prices_with_llm",
     "verify_watchlist_with_llm",
 ]
@@ -74,6 +79,107 @@ def _describe_watch_rule(w: dict[str, Any]) -> str:
         pct = 3
     cap = round(float(ref) * (1 + pct / 100), 2)
     return f"参考历史好价 {ref} 元（按单价分档自动浮动 +{pct}%，上限约 {cap} 元；若爆料本身标明历史低价/新低则优先入选）"
+
+
+_STRICT_NUMERIC_PRICE_RE = re.compile(r"^\s*[¥￥]?\s*(\d+(?:\.\d+)?)\s*(?:元)?\s*$")
+_DIRECT_PUSH_EXCLUDE_RE = re.compile(
+    r"(?:定金|预售|以旧换新|分期|月供|凑单|已售罄|已过期|已失效|满减|需买|件折|起)"
+)
+_ACCESSORY_EXCLUDE_RE = re.compile(
+    r"(?:手机壳|保护壳|贴膜|钢化膜|保护套|支架|挂绳|收纳包|防尘塞)"
+)
+NEAR_MISS_RATIO = 1.2
+
+
+def _format_candidate_heat(deal: dict[str, Any]) -> str:
+    """格式化社区热度字段（仅在 API 返回包含相关指标时输出）。"""
+    if not any(k in deal for k in ("worthy", "unworthy", "comments", "favorites")):
+        return ""
+    return (
+        f"值:{deal.get('worthy', 0)} / 不值:{deal.get('unworthy', 0)} / "
+        f"评论:{deal.get('comments', 0)} / 收藏:{deal.get('favorites', 0)}"
+    )
+
+
+def _extract_strict_numeric_price(text: Any) -> float | None:
+    """仅解析干净的纯数值报价（拒绝凑单/定金/区间等复杂文案）。"""
+    m = _STRICT_NUMERIC_PRICE_RE.match(str(text or ""))
+    if not m:
+        return None
+    try:
+        val = float(m.group(1))
+        return val if val > 0 else None
+    except ValueError:
+        return None
+
+
+def _log_near_miss(watch_name: str, title: str, price: float | None, limit: float | None, reason: str) -> None:
+    price_txt = f"{price:.2f}" if price is not None else "-"
+    limit_txt = f"{limit:.2f}" if limit is not None else "-"
+    logger.info("[near-miss] 「%s」%s | 报价:%s / 参考上限:%s | %s", watch_name, reason, price_txt, limit_txt, title[:60])
+
+
+def split_strict_direct_hits(
+    watch_items: list[dict[str, Any]],
+    candidates_by_name: dict[str, list[dict[str, Any]]],
+) -> tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]]]:
+    """把 mode='strict' 且满足纯数值<=上限、无风险词、型号兼容的条目拆出免 LLM 直推。"""
+    watch_map = {str(w.get("name") or "").strip().casefold(): w for w in watch_items}
+    direct_hits: list[dict[str, Any]] = []
+    remaining: dict[str, list[dict[str, Any]]] = {}
+
+    for wname, cands in candidates_by_name.items():
+        w = watch_map.get(str(wname or "").strip().casefold())
+        ref = w.get("ref_price") if w else None
+        is_strict = bool(w) and (w.get("mode") == "strict") and (ref is not None)
+        if not is_strict:
+            remaining[wname] = list(cands)
+            continue
+
+        cap = float(ref)
+        is_keyword = w.get("match_mode") == "keyword"
+        tokens = keyword_tokens(wname)
+        leftover: list[dict[str, Any]] = []
+
+        for c in cands[:MAX_CANDIDATES_PER_ITEM]:
+            title = str(c.get("title") or "")
+            raw_price = str(c.get("price") or "")
+            brief = str(c.get("brief") or "")
+            combined = f"{title} {raw_price} {brief}"
+            pure_price = _extract_strict_numeric_price(raw_price)
+
+            qualifies = (
+                pure_price is not None
+                and pure_price <= cap
+                and not _DIRECT_PUSH_EXCLUDE_RE.search(combined)
+                and (is_keyword or (
+                    is_model_variant_compatible(wname, title)
+                    and not _ACCESSORY_EXCLUDE_RE.search(title)
+                ))
+                and bool(tokens)
+                and all(tok in f"{title} {brief}".lower() for tok in tokens)
+            )
+            if qualifies and pure_price is not None:
+                price_disp = f"{pure_price:g}元"
+                direct_hits.append({
+                    "watch_name": w["name"],
+                    "ref_price": ref,
+                    "title": title.strip(),
+                    "cur_price": price_disp,
+                    "reason": f"严格上限 {cap:g} 元内直推（免 LLM）",
+                    "url": c["url"],
+                    "raw_price": raw_price.strip(),
+                    "pub_time": str(c.get("pub_time") or "").strip(),
+                    "pub_time_iso": str(c.get("pub_time_iso") or "").strip(),
+                })
+                logger.info("[直推快车道] 「%s」%s <= %.2f，跳过 LLM：%s", w["name"], price_disp, cap, title[:60])
+            else:
+                leftover.append(c)
+
+        if leftover:
+            remaining[wname] = leftover
+
+    return direct_hits, remaining
 
 
 def verify_watchlist_with_llm(
@@ -116,7 +222,10 @@ def verify_watchlist_with_llm(
             if cap is not None:
                 c_price = _extract_primary_price(c.get("price") or "")
                 if c_price is not None and c_price > cap:
-                    logger.info("[前置过滤] 「%s」候选报价 %.2f 超过预算上限 %.2f，跳过送审", wname, c_price, cap)
+                    if c_price <= cap * NEAR_MISS_RATIO:
+                        _log_near_miss(wname, c_title, c_price, cap, "超出上限但接近预算")
+                    else:
+                        logger.info("[前置过滤] 「%s」候选报价 %.2f 超过预算上限 %.2f，跳过送审", wname, c_price, cap)
                     continue
             valid_cands.append(c)
         if not valid_cands:
@@ -127,7 +236,9 @@ def verify_watchlist_with_llm(
             continue
         for c in valid_cands:
             cid_map[cid] = (w, c)
-            blocks.append(f"ID={cid} | 标题：{c['title']} | 价格：{c.get('price') or '-'} | 详情：{c.get('brief', '')}")
+            heat = _format_candidate_heat(c)
+            heat_seg = f" | 热度：{heat}" if heat else ""
+            blocks.append(f"ID={cid} | 标题：{c['title']} | 价格：{c.get('price') or '-'}{heat_seg} | 详情：{c.get('brief', '')}")
             cid += 1
 
     if not cid_map:
@@ -143,7 +254,7 @@ def verify_watchlist_with_llm(
 1. **必须为商品本体**：坚决剔除手机壳、贴膜、线材、支架等无关周边配件；剔除定金预售（非全款）、以旧换新补贴价、分期免息月供价、需凑单多件才有的单件折算价、已售罄或已过期条目；注意：泛需求关键词如果本身包含配件词（如数据线），则对应品类不算无关配件；
 2. **历史好价判定**：
    - 若规则给出参考价与上限：当前到手价需 `<= 上限`；
-   - 若未设参考价：综合对比当前这批候选的报价水位以及爆料里的「历史低价」「绝对值」「182天新低」「百亿补贴」「日常价对比」等信号，只挑真正具备历史好价力度的，平庸日常价不要推。
+   - 若未设参考价：综合对比当前这批候选的报价水位、社区热度（值/不值票数、评论数、收藏数，如有）以及爆料里的「历史低价」「绝对值」「182天新低」「百亿补贴」「日常价对比」等信号，只挑真正具备历史好价力度的，平庸日常价不要推。
 3. 同一商品若有多条重复爆料，只保留价格最优的 1 条；
 4. **凡是不满足上述任一条件的条目（例如价格高于上限、非本体、型号不符），必须直接丢弃，严禁写入 matches 列表**。
 
@@ -423,6 +534,66 @@ def filter_hits_24h_lowest(
 
         winners.append(best_hit)
     return winners
+
+
+def format_deal_card_html(hit: dict[str, Any]) -> str:
+    """格式化单条 Telegram 图文卡片（HTML），贴合频道样式。"""
+    esc = lambda v: html.escape(str(v or ""), quote=False)
+    esc_url = lambda v: html.escape(str(v or ""), quote=True)
+    detail = hit.get("detail") if isinstance(hit.get("detail"), dict) else {}
+
+    lines = [f"<b>{esc(hit.get('title') or '')}</b>"]
+
+    desc = str(detail.get("description") or "").strip()
+    if desc:
+        clean_desc = re.sub(r"\s+", " ", desc)
+        lines.append(f"<blockquote>{esc(clean_desc)}</blockquote>")
+
+    price_line = f"价格：{esc(hit.get('cur_price') or '')}"
+    tags = [str(t).strip() for t in (detail.get("tags") or []) if str(t).strip()]
+    low_tag = next((t for t in tags if "新低" in t or "低价" in t), "")
+    if low_tag:
+        price_line += f"（{esc(low_tag)}）"
+    elif hit.get("ref_price") is not None:
+        price_line += f"（参考 {esc(hit['ref_price'])} 元）"
+    lines.append(price_line)
+
+    mall = str(detail.get("mall") or "").strip()
+    if mall:
+        lines.append(f"商家：[{esc(mall)}]")
+
+    worthy = detail.get("worthy")
+    unworthy = detail.get("unworthy")
+    worthy_rate = str(detail.get("worthy_rate") or "").strip()
+    if worthy is not None and unworthy is not None:
+        lines.append(f"值率：值: {worthy} 不值: {unworthy}")
+    elif worthy_rate:
+        lines.append(f"值率：{esc(worthy_rate)}")
+
+    coupons = [
+        c for c in (detail.get("coupons") or [])
+        if isinstance(c, dict) and str(c.get("url") or "").startswith("http")
+    ]
+    if coupons:
+        coupon_links = " ".join(
+            f'[<a href="{esc_url(c["url"])}">{esc(c.get("text") or "领券")}</a>]'
+            for c in coupons[:3]
+        )
+        lines.append(f"领券：{coupon_links}")
+
+    buy_url = str(detail.get("buy_url") or "").strip()
+    deal_url = str(hit.get("url") or "").strip()
+    actions: list[str] = []
+    if buy_url.startswith("http"):
+        actions.append(f'【🛒 <a href="{esc_url(buy_url)}">立即购买</a>】')
+    if deal_url.startswith("http"):
+        comment_url = deal_url if "#" in deal_url else f"{deal_url}#comments"
+        actions.append(f'【💬 <a href="{esc_url(comment_url)}">查看评论</a>】')
+    if actions:
+        lines.append("----------------------")
+        lines.append("".join(actions))
+
+    return "\n".join(lines)
 
 
 def format_alert_message(hits: list[dict[str, Any]], now_str: str) -> str:
@@ -896,13 +1067,43 @@ def main() -> None:
 
         hit_names: set[str] = set()
         if target_watch and candidates_by_name:
-            hits = verify_watchlist_with_llm(target_watch, candidates_by_name, api_keys)
-            hits = filter_hits_24h_lowest(hits, target_watch, notified, now=now_bj)
+            direct_hits, llm_candidates = split_strict_direct_hits(target_watch, candidates_by_name)
+            llm_hits: list[dict[str, Any]] = []
+            if llm_candidates:
+                try:
+                    llm_hits = verify_watchlist_with_llm(target_watch, llm_candidates, api_keys)
+                except Exception as exc:
+                    if direct_hits:
+                        logger.warning("[监控] LLM 核价失败（%s），继续推送 %d 条严格上限直推结果", exc, len(direct_hits))
+                    else:
+                        raise
+                else:
+                    hit_urls = {str(h.get("url") or "") for h in llm_hits}
+                    for wname, cands in llm_candidates.items():
+                        meta = watch_by_name.get(wname.strip().casefold()) or {}
+                        cap = _keyword_preview_budget_cap(meta.get("ref_price"), meta.get("mode") or "auto")
+                        for c in cands[:3]:
+                            if str(c.get("url") or "") in hit_urls:
+                                continue
+                            c_price = _extract_primary_price(c.get("price") or "")
+                            if cap is None or (c_price is not None and c_price <= cap * NEAR_MISS_RATIO):
+                                _log_near_miss(wname, str(c.get("title") or ""), c_price, cap, "LLM 未入选")
+            hits = filter_hits_24h_lowest(direct_hits + llm_hits, target_watch, notified, now=now_bj)
             if hits:
-                msg = format_alert_message(hits, now_str)
-                # 发送失败会抛 TelegramError，此时不记录 notified，避免漏推
-                send_tg_message(tg_bot_token, tg_chat_id, msg, disable_preview=False)
                 for h in hits:
+                    detail = fetch_deal_detail(h.get("url", ""), smzdm_cookie)
+                    if detail:
+                        h["detail"] = detail
+                    card_html = format_deal_card_html(h)
+                    image_url = str(detail.get("image_url") or "").strip()
+                    sent_photo = False
+                    if image_url and len(card_html) <= TELEGRAM_CAPTION_LIMIT:
+                        sent_photo = send_tg_photo(
+                            tg_bot_token, tg_chat_id, image_url, card_html, parse_mode="HTML",
+                        )
+                    if not sent_photo:
+                        # 图片缺失或发送失败时回退纯文本 HTML（失败抛 TelegramError，当前条不记录 notified）
+                        send_tg_message(tg_bot_token, tg_chat_id, card_html, disable_preview=True, parse_mode="HTML")
                     hit_names.add(h["watch_name"])
                     notified[h["url"]] = {
                         "watch_name": h["watch_name"],

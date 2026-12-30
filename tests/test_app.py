@@ -577,3 +577,71 @@ def test_filter_hits_24h_lowest_picks_single_and_dedups():
         now=now,
     )
     assert len(w_expired) == 1
+
+
+def test_format_candidate_heat():
+    assert app._format_candidate_heat({"title": "普通Web条目"}) == ""
+    assert (
+        app._format_candidate_heat({"worthy": 45, "unworthy": 2, "comments": 38, "favorites": 60})
+        == "值:45 / 不值:2 / 评论:38 / 收藏:60"
+    )
+
+
+def test_split_strict_direct_hits():
+    watch_items = [
+        {"name": "酷态科 6号 Air", "match_mode": "model", "ref_price": 80, "mode": "strict"},
+        {"name": "红米 K80", "match_mode": "model", "ref_price": 2500, "mode": "auto"},
+    ]
+    cands = {
+        "酷态科 6号 Air": [
+            {"title": "酷态科 6号 Air 90W 充电器", "price": "79.9元", "brief": "", "url": "https://www.smzdm.com/p/1/"},
+            {"title": "酷态科 6号 Air 90W 保护壳", "price": "19.9", "brief": "", "url": "https://www.smzdm.com/p/2/"},
+            {"title": "酷态科 6号 Mini 充电器", "price": "59", "brief": "", "url": "https://www.smzdm.com/p/3/"},
+            {"title": "酷态科 6号 Air 90W 充电器", "price": "75元需凑单", "brief": "", "url": "https://www.smzdm.com/p/4/"},
+            {"title": "酷态科 6号 Air 90W 充电器", "price": "85元", "brief": "", "url": "https://www.smzdm.com/p/5/"},
+        ],
+        "红米 K80": [
+            {"title": "红米 K80 12+256", "price": "2299元", "brief": "", "url": "https://www.smzdm.com/p/6/"},
+        ],
+    }
+    direct, remaining = app.split_strict_direct_hits(watch_items, cands)
+    assert [h["url"] for h in direct] == ["https://www.smzdm.com/p/1/"]
+    assert direct[0]["cur_price"] == "79.9元"
+    assert [c["url"] for c in remaining["酷态科 6号 Air"]] == [
+        "https://www.smzdm.com/p/2/",
+        "https://www.smzdm.com/p/3/",
+        "https://www.smzdm.com/p/4/",
+        "https://www.smzdm.com/p/5/",
+    ]
+    assert [c["url"] for c in remaining["红米 K80"]] == ["https://www.smzdm.com/p/6/"]
+
+def test_format_deal_card_html_matches_channel_style():
+    card = app.format_deal_card_html({
+        "title": "二代星球深睡记忆棉慢回弹枕头 <Pro> & B",
+        "cur_price": "39元",
+        "ref_price": 45,
+        "url": "https://www.smzdm.com/p/188575694/",
+        "detail": {
+            "image_url": "https://y.zdmimg.com/202612/28/6b324211994de5663.jpg_a640.jpg",
+            "description": "京东此款目前活动售价79元，满70减40 <包邮>！",
+            "mall": "京东",
+            "tags": ["21天新低"],
+            "worthy": 4,
+            "unworthy": 2,
+            "coupons": [{"text": "满70元减40元券", "url": "https://go.smzdm.com/c?a=1&b=2"}],
+            "buy_url": "https://go.smzdm.com/b",
+        },
+    })
+    assert card.startswith("<b>二代星球深睡记忆棉慢回弹枕头 &lt;Pro&gt; &amp; B</b>")
+    assert "<blockquote>京东此款目前活动售价79元，满70减40 &lt;包邮&gt;！</blockquote>" in card
+    assert "价格：39元（21天新低）" in card
+    assert "商家：[京东]" in card
+    assert "值率：值: 4 不值: 2" in card
+    assert '领券：[<a href="https://go.smzdm.com/c?a=1&amp;b=2">满70元减40元券</a>]' in card
+    assert '【🛒 <a href="https://go.smzdm.com/b">立即购买</a>】' in card
+    assert '【💬 <a href="https://www.smzdm.com/p/188575694/#comments">查看评论</a>】' in card
+
+    fallback = app.format_deal_card_html({
+        "title": "NoDetail", "cur_price": "19元", "ref_price": 20, "url": "https://www.smzdm.com/p/1/",
+    })
+    assert "NoDetail" in fallback and "立即购买" not in fallback and "领券：" not in fallback

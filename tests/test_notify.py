@@ -75,3 +75,22 @@ def test_send_tg_message_wraps_request_exception():
     http = _Http(exc=requests.ConnectionError("offline"))
     with pytest.raises(TelegramError, match="发送异常"):
         send_tg_message("token", "123", "hello", http=http)
+
+def test_send_tg_message_optional_parse_mode():
+    http = _Http()
+    send_tg_message("token", "123", "plain", http=http)
+    assert "parse_mode" not in http.calls[-1][1]["json"]
+    send_tg_message("token", "123", "<b>bold</b>", parse_mode="HTML", http=http)
+    assert http.calls[-1][1]["json"]["parse_mode"] == "HTML"
+
+def test_send_tg_photo_success_and_fallback():
+    http = _Http()
+    assert send_tg_photo("token", "123", "https://y.zdmimg.com/a.jpg", "<b>hi</b>", parse_mode="HTML", http=http) is True
+    url, kwargs = http.calls[-1]
+    assert "bottoken/sendPhoto" in url
+    assert kwargs["json"]["photo"] == "https://y.zdmimg.com/a.jpg"
+    assert kwargs["json"]["parse_mode"] == "HTML"
+
+    assert send_tg_photo("token", "123", "not-a-url", "hi", http=http) is False
+    bad_http = _Http(responses=[_Resp(ok=False, status_code=400, text="bad image")])
+    assert send_tg_photo("token", "123", "https://y.zdmimg.com/a.jpg", "hi", http=bad_http) is False

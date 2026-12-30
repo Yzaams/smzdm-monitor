@@ -233,3 +233,125 @@ def test_search_filters_old_and_undated_cards(monkeypatch):
     monkeypatch.setattr(smzdm, "HTTP", _FakeHttp())
     results = smzdm.search_smzdm_keyword("硬盘")
     assert [r["url"] for r in results] == ["https://www.smzdm.com/p/3/"]
+
+
+def test_app_api_signing_and_row_parsing():
+    import time as _t
+
+    signed = smzdm._build_signed_app_params(
+        {"keyword": "酷态科 6", "empty": "", "b": "2", "a": "1"},
+        "secret_key",
+        compact_values=True,
+        now_ms=1700000000000,
+    )
+    assert signed["time"] == 1700000000000
+    assert len(signed["sign"]) == 32 and signed["sign"] == signed["sign"].upper()
+
+    assert smzdm._parse_app_api_row({"cell_type": "21017", "article_title": "广告", "article_price": "1元", "article_url": "https://www.smzdm.com/p/1/"}) is None
+    assert smzdm._parse_app_api_row({"article_is_timeout": "is_timeout", "article_title": "过期", "article_price": "1元", "article_url": "https://www.smzdm.com/p/2/"}) is None
+
+    now_ts = int(_t.time())
+    parsed = smzdm._parse_app_api_row(
+        {
+            "article_title": "酷态科 6号电能卡片Air 90W",
+            "article_price": "79.9",
+            "article_url": "https://www.smzdm.com/p/999/",
+            "article_worthy": "45",
+            "article_unworthy": 2,
+            "article_comment": "38",
+            "article_interaction": {"article_collection": "60"},
+            "article_brand": [{"article_title": "酷态科"}],
+            "article_mall": "京东",
+            "publish_date_lt": now_ts,
+        },
+        source_label="综合榜-电脑数码",
+    )
+    assert parsed is not None
+    assert parsed["worthy"] == 45
+    assert parsed["unworthy"] == 2
+    assert parsed["comments"] == 38
+    assert parsed["favorites"] == 60
+    assert "酷态科" in parsed["brief"] and "京东" in parsed["brief"]
+
+
+def test_search_app_api_falls_back_to_web_on_error(monkeypatch):
+    import time as _t
+
+    monkeypatch.setenv("SMZDM_SIGN_KEY", "k")
+    monkeypatch.setenv("SMZDM_USER_AGENT", "ua")
+
+    now_ts = int(_t.time())
+    html_doc = (
+        '<article class="feed-deal-card"><div class="feed-deal-card__title">'
+        '<a class="feed-deal-card__title-link" href="https://www.smzdm.com/p/55/">兜底结果</a></div>'
+        '<div class="feed-deal-price">¥19.9</div>'
+        '<span class="feed-deal-card-footer__publish-time">刚刚</span></article>'
+    )
+
+    class _FakeResp:
+        ok = True
+        status_code = 200
+        encoding = "utf-8"
+
+        def __init__(self, text):
+            self.content = text.encode("utf-8")
+
+    class _FakeHttp:
+        def get(self, url, **kw):
+            if "s-api.smzdm.com" in url:
+                raise RuntimeError("app api down")
+            return _FakeResp(html_doc)
+
+    monkeypatch.setattr(smzdm, "HTTP", _FakeHttp())
+    results = smzdm.search_smzdm_keyword("硬盘")
+    assert [r["url"] for r in results] == ["https://www.smzdm.com/p/55/"]
+
+def test_parse_deal_detail_html_nuxt_and_dom():
+    import json
+    nuxt_payload = [
+        {"buySteps": 1, "buyLinks": 7, "product": 12, "rating": 18, "commentCount": 21, "favoriteCount": 22},
+        [2],
+        {"num": 1, "kind": 3, "label": 4, "text": 5, "link": 6},
+        "coupon",
+        "领券",
+        "满70元减40元券",
+        {"text": 5, "link": 23},
+        [8],
+        {"link": 9},
+        {"href": 10},
+        "https://go.smzdm.com/buy123",
+        "ignored",
+        {"mall": 13, "labelGroups": 15},
+        {"name": 14},
+        "京东",
+        [16],
+        {"labels": 17},
+        [24],
+        {"worthy": 19, "unworthy": 20, "worthyRate": 25},
+        4,
+        2,
+        "10",
+        "5",
+        {"href": 26},
+        "21天新低",
+        "67%",
+        "https://go.smzdm.com/coupon456",
+    ]
+    sample_html = (
+        '<div class="baoliao-block"><p itemprop="description">活动价79元，领满70减40券，实付39元。</p></div>'
+        f'<script type="application/json" id="__NUXT_DATA__">{json.dumps(nuxt_payload, ensure_ascii=False)}</script>'
+    )
+    detail = smzdm.parse_deal_detail_html(sample_html)
+    assert detail["mall"] == "京东"
+    assert detail["tags"] == ["21天新低"]
+    assert detail["worthy"] == 4 and detail["unworthy"] == 2 and detail["worthy_rate"] == "67%"
+    assert detail["coupons"] == [{"text": "满70元减40元券", "url": "https://go.smzdm.com/coupon456"}]
+    assert detail["buy_url"] == "https://go.smzdm.com/buy123"
+    assert "实付39元" in detail["description"]
+
+
+def test_fetch_deal_detail_skips_non_detail_url(monkeypatch):
+    called = []
+    monkeypatch.setattr(smzdm.HTTP, "get", lambda *a, **kw: called.append(a))
+    assert smzdm.fetch_deal_detail("https://example.com/foo") == {}
+    assert called == []
