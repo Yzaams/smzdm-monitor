@@ -29,6 +29,14 @@
       "ref_price": null,
       "mode": "auto",
       "added_at": "2026-12-29"
+    },
+    {
+      "name": "亚朵星球 深睡枕 Pro 1.0 枕头",
+      "query": "亚朵星球 深睡枕 Pro 1.0 枕头",
+      "match_mode": "model",
+      "ref_price": null,
+      "mode": "auto",
+      "added_at": "2026-12-30"
     }
   ],
   "notified": {
@@ -178,19 +186,5 @@
       "raw_price": "¥1390.52",
       "at": "2026-12-29 15:50"
     }
-  },
-  "pending": {
-    "type": "model_select",
-    "query": "枕头",
-    "ref_price": null,
-    "mode": "auto",
-    "options": [
-      "亚朵星球 深睡枕 Pro 1.0 枕头",
-      "亚朵星球 深睡枕 Pro 2.0 枕头",
-      "亚朵星球 深睡枕 3.0 枕头",
-      "亚朵星球 深睡枕 Pro 4.0 枕头",
-      "亚朵星球 深睡枕 基础慢回弹 枕头"
-    ],
-    "expires_at": 1798592933
   }
 }
