@@ -1,28 +1,5 @@
 {
-  "items": [
-    {
-      "name": "酷态科 6号 Air 充电器",
-      "query": "酷态科 6号 Air 充电器",
-      "match_mode": "model",
-      "ref_price": null,
-      "mode": "auto",
-      "added_at": "2026-12-29"
-    },
-    {
-      "name": "4T机械硬盘",
-      "match_mode": "keyword",
-      "ref_price": null,
-      "mode": "auto",
-      "added_at": "2026-12-29"
-    },
-    {
-      "name": "电视 4K 大于等于55寸",
-      "match_mode": "keyword",
-      "ref_price": 2500,
-      "mode": "strict",
-      "added_at": "2026-12-29"
-    }
-  ],
+  "items": [],
   "notified": {
     "https://www.smzdm.com/p/187543499/": {
       "title": "万新 1.67非球面树脂镜片+9051眉线框超轻钛架（来架免费加工）",
