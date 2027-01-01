@@ -23,7 +23,7 @@ import subprocess
 import sys
 import time
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 PROJECT = "smzdm-monitor"
@@ -119,6 +119,107 @@ def has_remote(name):
     return name in git("remote").stdout.split()
 
 
+JUNK_DIR_NAMES = {"__pycache__", ".pytest_cache", ".wrangler"}
+JUNK_FILE_NAMES = {".env", ".DS_Store"}
+JUNK_SUFFIXES = (".pyc", ".pyo", ".tmp")
+
+
+def untracked_junk():
+    """返回未被 .gitignore 覆盖的缓存/临时/运行态文件列表。"""
+    result = git("ls-files", "--others", "--exclude-standard")
+    if result.returncode != 0:
+        return []
+    junk = []
+    for line in result.stdout.splitlines():
+        rel = line.strip()
+        if not rel:
+            continue
+        path = PurePosixPath(rel.replace("\\", "/"))
+        if (
+            any(part in JUNK_DIR_NAMES for part in path.parts)
+            or path.name in JUNK_FILE_NAMES
+            or path.name.endswith(JUNK_SUFFIXES)
+        ):
+            junk.append(rel)
+    return junk
+
+
+def run_checks():
+    """推送前依次执行 py_compile、self-test、pytest（可选）与 node 语法检查。"""
+    py_files = [
+        str(REPO / "smzdm_monitor.py"),
+        str(REPO / "scripts" / "vscode-push.py"),
+    ]
+    for folder in ("smzdm_watch", "tests"):
+        py_files.extend(str(p) for p in sorted((REPO / folder).glob("*.py")))
+
+    compile_res = subprocess.run(
+        [sys.executable, "-m", "py_compile", *py_files],
+        cwd=str(REPO),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if compile_res.returncode != 0:
+        return f"py_compile 失败：\n{detail(compile_res)}"
+    p("   ✅ py_compile 通过", "G")
+
+    self_res = subprocess.run(
+        [sys.executable, str(REPO / "smzdm_monitor.py"), "--self-test"],
+        cwd=str(REPO),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if self_res.returncode != 0:
+        return f"--self-test 失败：\n{detail(self_res)}"
+    p("   ✅ --self-test 通过", "G")
+
+    probe = subprocess.run(
+        [sys.executable, "-c", "import pytest"],
+        cwd=str(REPO),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if probe.returncode != 0:
+        p("   ⏭️ 未安装 pytest，跳过 pytest 检查", "Y")
+    else:
+        test_res = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q"],
+            cwd=str(REPO),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if test_res.returncode != 0:
+            return f"pytest 失败：\n{detail(test_res)}"
+        p("   ✅ pytest 通过", "G")
+
+    node = shutil.which("node")
+    worker = REPO / "cf_worker.js"
+    if not node:
+        p("   ⏭️ 未找到 node，跳过 cf_worker.js 语法检查", "Y")
+    elif worker.exists():
+        node_res = subprocess.run(
+            [node, "--input-type=module", "--check"],
+            input=worker.read_text(encoding="utf-8"),
+            cwd=str(REPO),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if node_res.returncode != 0:
+            return f"cf_worker.js 语法检查失败：\n{detail(node_res)}"
+        p("   ✅ cf_worker.js 语法检查通过", "G")
+    return None
+
+
 WATCHLIST_FILE = "watchlist.json"
 
 
@@ -173,6 +274,13 @@ def push_with_tls_fallback(*args):
 def push_github(message):
     """add -> commit -> pull --rebase -> push。冲突时 abort，本地提交保留。"""
     try:
+        junk = untracked_junk()
+        if junk:
+            listing = "\n".join(f"     {path}" for path in junk)
+            return False, (
+                "检测到未被 .gitignore 覆盖的缓存/临时/运行态文件，"
+                "请先删除或加入 .gitignore：\n" + listing
+            )
         branch_now = git("symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip()
         if branch_now:
             sync_remote_watchlist(branch_now)
@@ -354,6 +462,13 @@ def main():
     if error:
         p(f"❌ {error}", "R")
         return 1
+
+    ps(0, "推送前本地校验（py_compile / self-test / pytest / node）")
+    error = run_checks()
+    if error:
+        p(f"❌ {error}", "R")
+        return 1
+    print()
 
     ps(1, "提交本地修改并推送到 GitHub")
     ok, info = push_github(message)

@@ -8,7 +8,6 @@ import os
 import random
 import re
 import sys
-import time
 import unicodedata
 from datetime import datetime, timedelta
 from typing import Any
@@ -32,6 +31,7 @@ from .smzdm import (
     is_deal_within_max_age,
     is_model_variant_compatible,
     keyword_tokens,
+    normalize_keyword_query,
     search_smzdm_keyword,
 )
 from .watchlist import (
@@ -47,6 +47,8 @@ logger = logging.getLogger(__name__)
 SEARCH_INTERVAL_SECONDS = max(0, int(os.environ.get("SEARCH_INTERVAL_SECONDS", "60") or 60))
 SEARCH_CANDIDATE_LIMIT = 15
 PENDING_TTL_SECONDS = 10 * 60
+B_SEARCH_LLM_RESERVE_SECONDS = 300
+FETCH_ALERT_COOLDOWN_HOURS = 24
 
 __all__ = [
     "NOTIFIED_RETENTION_DAYS",
@@ -367,16 +369,6 @@ _PRICE_NUM_RE = re.compile(r"\d+(?:\.\d+)?")
 _PRIMARY_PRICE_RE = re.compile(r"(?:[¥￥]\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*元)")
 _AFTER_PROMO_PRICE_RE = re.compile(r"(?:券后|到手|实付|折后|补贴后|凑单后)\s*[¥￥]?\s*(\d+(?:\.\d+)?)")
 _SMZDM_ID_RE = re.compile(r"/p/(\d+)(?:/|\?|$)")
-
-
-def _price_numbers(text: Any) -> set[float]:
-    numbers: set[float] = set()
-    for raw in _PRICE_NUM_RE.findall(str(text or "")):
-        try:
-            numbers.add(float(raw))
-        except ValueError:
-            continue
-    return numbers
 
 
 def _extract_primary_price(text: Any) -> float | None:
@@ -870,23 +862,26 @@ def handle_search_request(
         send_tg_message(tg_bot_token, tg_chat_id, "❌ 没听清要搜索的商品，请重新发送。")
         return False
 
-    results = search_smzdm_keyword(query, smzdm_cookie)
-    if not results and name and name != query:
-        results = search_smzdm_keyword(name, smzdm_cookie)
+    search_query = normalize_keyword_query(query) or query
+    results = search_smzdm_keyword(search_query, smzdm_cookie)
+    if not results and name:
+        fallback_name = normalize_keyword_query(name) or name
+        if fallback_name != search_query:
+            results = search_smzdm_keyword(fallback_name, smzdm_cookie)
     now_bj = datetime.now(BEIJING_TZ)
     recent_results = [
         c for c in results
         if is_deal_within_max_age(c, now=now_bj, max_hours=MAX_DEAL_AGE_HOURS)
     ]
     if len(recent_results) != len(results):
-        logger.info("[时效过滤] 搜索「%s」剔除 %d 条旧爆料", query, len(results) - len(recent_results))
+        logger.info("[时效过滤] 搜索「%s」剔除 %d 条旧爆料", search_query, len(results) - len(recent_results))
     results = recent_results
     if not results:
-        logger.info("[泛需求行情] B路搜索「%s」为空，尝试 A路好价流兜底", query)
+        logger.info("[泛需求行情] B路搜索「%s」为空，尝试 A路好价流兜底", search_query)
         feed_pool = fetch_smzdm_feed_pool()
-        fallback = _match_keywords_local(query, feed_pool)
+        fallback = _match_keywords_local(search_query, feed_pool)
         if not fallback:
-            fallback = _match_keywords_local_any(query, feed_pool)
+            fallback = _match_keywords_local_any(search_query, feed_pool)
         results = [
             c for c in fallback
             if is_deal_within_max_age(c, now=now_bj, max_hours=MAX_DEAL_AGE_HOURS)
@@ -952,6 +947,58 @@ def format_snapshot_message(
     return "\n".join(lines)
 
 
+def _fetch_alert_due(state: dict[str, Any], now_bj: datetime) -> bool:
+    meta = state.get("meta")
+    if not isinstance(meta, dict):
+        return True
+    last_at = _parse_notified_at({"at": meta.get("fetch_alert_at")})
+    if last_at is None:
+        return True
+    return (now_bj - last_at) >= timedelta(hours=FETCH_ALERT_COOLDOWN_HOURS)
+
+
+def _maybe_send_fetch_empty_alert(
+    state: dict[str, Any],
+    now_bj: datetime,
+    now_str: str,
+    a_count: int,
+    b_attempts: int,
+    b_count: int,
+    tg_bot_token: str,
+    tg_chat_id: str,
+) -> bool:
+    """本轮 A/B 路抓取全部为空时发送一次异常提醒，并按持久化状态做 24 小时冷却。"""
+    if a_count > 0 or b_count > 0:
+        return False
+    if not _fetch_alert_due(state, now_bj):
+        logger.info("[监控] 本轮抓取全空，但仍在异常提醒冷却期内，跳过重复提醒")
+        return False
+    b_desc = (
+        f"B 路关键词搜索 {b_attempts} 次均未获取到有效爆料"
+        if b_attempts
+        else "B 路关键词搜索未获取到有效爆料"
+    )
+    msg = (
+        "⚠️ 什么值得买监控抓取异常：本轮 A 路好价流为空，"
+        f"{b_desc}。请检查网络、站点风控或 SMZDM 配置（24 小时内不重复提醒）。"
+    )
+    try:
+        sent = send_tg_message(tg_bot_token, tg_chat_id, msg, disable_preview=True)
+    except Exception as exc:
+        logger.warning("[监控] 发送抓取全空异常提醒失败：%s", exc)
+        return False
+    if not sent:
+        logger.warning("[监控] 抓取全空异常提醒未发送（Telegram 未配置或返回 0）")
+        return False
+    meta = state.get("meta")
+    if not isinstance(meta, dict):
+        meta = {}
+        state["meta"] = meta
+    meta["fetch_alert_at"] = now_str
+    logger.info("[监控] 已发送抓取全空异常提醒，24 小时内不重复提醒")
+    return True
+
+
 def main() -> None:
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -1015,6 +1062,7 @@ def main() -> None:
         raw_cands_by_name: dict[str, list[dict[str, str]]] = {}
 
         b_search_count = 0
+        b_result_count = 0
         watch_by_name = {str(w.get("name") or "").strip().casefold(): w for w in watch_items}
         for qname in target_names:
             seen_urls: set[str] = set()
@@ -1029,18 +1077,25 @@ def main() -> None:
 
             watch_meta = watch_by_name.get(qname.strip().casefold()) or {}
             need_b_search = watch_meta.get("match_mode") == "keyword" or len(strict_local) < 3
-            if need_b_search and b_search_count < 15 and not runtime.is_time_tight():
+            if need_b_search and b_search_count < 15 and runtime.remaining_budget() >= B_SEARCH_LLM_RESERVE_SECONDS:
                 wait_ok = True
                 if b_search_count > 0 and SEARCH_INTERVAL_SECONDS > 0:
                     wait_sec = random.uniform(SEARCH_INTERVAL_SECONDS * 0.85, SEARCH_INTERVAL_SECONDS * 1.25)
                     logger.info("[监控] 间隔等待 %.0f 秒后继续搜索「%s」...", wait_sec, qname)
-                    wait_ok = runtime.sleep_within_budget(wait_sec, reserve=30.0)
-                    if not wait_ok:
+                    wait_ok = runtime.sleep_within_budget(wait_sec, reserve=float(B_SEARCH_LLM_RESERVE_SECONDS))
+                    if not wait_ok or runtime.remaining_budget() < B_SEARCH_LLM_RESERVE_SECONDS:
                         logger.warning("[监控] 剩余时间预算不足，跳过本次 B 路搜索「%s」", qname)
+                        wait_ok = False
                 if wait_ok:
                     b_search_count += 1
-                    search_kw = str(watch_meta.get("query") or qname).strip() or qname
-                    for c in search_smzdm_keyword(search_kw, smzdm_cookie):
+                    base_search_kw = str(watch_meta.get("query") or qname).strip() or qname
+                    if watch_meta.get("match_mode") == "keyword":
+                        search_kw = normalize_keyword_query(base_search_kw) or base_search_kw
+                    else:
+                        search_kw = base_search_kw
+                    b_results = search_smzdm_keyword(search_kw, smzdm_cookie)
+                    b_result_count += len(b_results)
+                    for c in b_results:
                         if c["url"] not in seen_urls:
                             seen_urls.add(c["url"])
                             raw_merged.append(c)
@@ -1064,6 +1119,18 @@ def main() -> None:
                     fresh = [c for c in recent_merged if is_candidate_fresh(c, notified, now=now_bj)]
                     if fresh:
                         candidates_by_name[qname] = fresh[:MAX_CANDIDATES_PER_ITEM]
+
+        if not check_item:
+            _maybe_send_fetch_empty_alert(
+                state,
+                now_bj,
+                now_str,
+                len(feed_pool),
+                b_search_count,
+                b_result_count,
+                tg_bot_token,
+                tg_chat_id,
+            )
 
         hit_names: set[str] = set()
         if target_watch and candidates_by_name:

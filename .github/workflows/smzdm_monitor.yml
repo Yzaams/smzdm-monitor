@@ -51,7 +51,6 @@ jobs:
       - name: Run SMZDM price monitor
         env:
           GLM_API_KEY: ${{ secrets.GLM_API_KEY }}
-          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           SILICONFLOW_API_KEY: ${{ secrets.SILICONFLOW_API_KEY }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
@@ -66,6 +65,7 @@ jobs:
         run: python smzdm_monitor.py
 
       - name: Commit updated watchlist.json
+        if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"

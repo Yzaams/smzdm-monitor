@@ -1,7 +1,7 @@
 import pytest
 import requests
 
-from smzdm_watch.notify import TelegramError, chunk_message, send_tg_message
+from smzdm_watch.notify import TelegramError, chunk_message, send_tg_message, send_tg_photo
 
 
 class _Resp:

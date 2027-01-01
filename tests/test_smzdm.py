@@ -128,6 +128,30 @@ def test_keyword_tokens_keeps_chinese_phrases():
     assert smzdm.keyword_tokens("小米移动电源") == ["小米移动电源"]
 
 
+def test_normalize_keyword_query_cleans_conditions_and_units():
+    assert smzdm.normalize_keyword_query("电视 4K 大于等于55寸") == "电视 4K 55"
+    assert smzdm.keyword_tokens("电视 4K 大于等于55寸") == ["电视", "4k", "55"]
+    assert smzdm.normalize_keyword_query("4T机械硬盘") == "4T 机械硬盘"
+    assert smzdm.keyword_tokens("4T机械硬盘") == ["4t", "机械硬盘"]
+    assert smzdm.normalize_keyword_query("55寸以上 电视 900左右") == "55 电视 900"
+
+
+def test_local_match_with_cleaned_keyword_query():
+    tv_pool = [
+        {"title": "雷鸟 雀4 55英寸 4K电视 144Hz", "brief": "", "url": "u_tv_ok"},
+        {"title": "小米 65英寸 4K电视", "brief": "", "url": "u_tv_big"},
+    ]
+    matched = smzdm._match_keywords_local("电视 4K 大于等于55寸", tv_pool)
+    assert [m["url"] for m in matched] == ["u_tv_ok"]
+
+    hdd_pool = [
+        {"title": "希捷 酷狼 4TB NAS机械硬盘", "brief": "", "url": "u_hdd"},
+        {"title": "小米 移动电源", "brief": "", "url": "u_power"},
+    ]
+    matched_hdd = smzdm._match_keywords_local("4T机械硬盘", hdd_pool)
+    assert [m["url"] for m in matched_hdd] == ["u_hdd"]
+
+
 def test_local_match_filters_candidates():
     pool = [
         {"title": "小米移动电源 20000mAh", "brief": "", "url": "u1"},
@@ -205,6 +229,21 @@ def test_extract_deal_pub_time_reads_publish_time_span():
     ) is False
 
 
+def test_parse_pub_time_supports_millisecond_timestamp():
+    now = datetime(2026, 12, 24, 2, 25, tzinfo=smzdm._BJ_TZ)
+    secs = int(datetime(2026, 12, 24, 2, 0, tzinfo=smzdm._BJ_TZ).timestamp())
+    disp, iso = smzdm._parse_pub_time_text(str(secs * 1000), now=now)
+    assert disp == "2026-12-24 02:00"
+    assert iso.startswith("2026-12-24T02:00")
+
+
+def test_parse_pub_time_ignores_invalid_clock_after_day_label():
+    now = datetime(2026, 12, 24, 2, 25, tzinfo=smzdm._BJ_TZ)
+    disp, iso = smzdm._parse_pub_time_text("今天 99:99", now=now)
+    assert disp == "2026-12-24"
+    assert iso.startswith("2026-12-24T00:00")
+
+
 def test_is_deal_within_max_age_rejects_missing_time():
     assert smzdm.is_deal_within_max_age({"title": "x", "url": "u"}, now=datetime.now(smzdm._BJ_TZ)) is False
     recent = _recent_fields()
@@ -233,6 +272,14 @@ def test_search_filters_old_and_undated_cards(monkeypatch):
     monkeypatch.setattr(smzdm, "HTTP", _FakeHttp())
     results = smzdm.search_smzdm_keyword("硬盘")
     assert [r["url"] for r in results] == ["https://www.smzdm.com/p/3/"]
+
+
+def test_parse_int_metric_handles_invalid_float_strings():
+    assert smzdm._parse_int_metric("inf") == 0
+    assert smzdm._parse_int_metric("-inf") == 0
+    assert smzdm._parse_int_metric("NaN") == 0
+    assert smzdm._parse_int_metric(True) == 0
+    assert smzdm._parse_int_metric("45") == 45
 
 
 def test_app_api_signing_and_row_parsing():

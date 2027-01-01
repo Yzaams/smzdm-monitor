@@ -452,7 +452,7 @@ def test_main_marks_notified_and_saves_immediately_after_send(monkeypatch):
     assert events[-1] == ("save", ["u1"])
 
 
-def test_main_does_not_notify_when_feed_is_empty(monkeypatch, tmp_path):
+def test_main_sends_single_fetch_alert_when_feed_and_search_are_empty(monkeypatch, tmp_path):
     _setup_main_env(monkeypatch)
     path = tmp_path / "watchlist.json"
     watchlist.save_watchlist({
@@ -464,12 +464,69 @@ def test_main_does_not_notify_when_feed_is_empty(monkeypatch, tmp_path):
     monkeypatch.setattr(app, "fetch_smzdm_feed_pool", lambda: [])
     monkeypatch.setattr(app, "search_smzdm_keyword", lambda *a, **kw: [])
     monkeypatch.setattr(app, "_match_keywords_local", lambda name, pool: [])
+    monkeypatch.setattr(app, "_match_keywords_local_any", lambda name, pool: [])
     sent = []
-    monkeypatch.setattr(app, "send_tg_message", lambda *a, **kw: sent.append(a) or 1)
+    monkeypatch.setattr(app, "send_tg_message", lambda *a, **kw: sent.append(a[2]) or 1)
 
     app.main()
     app.main()
-    assert sent == []
+    assert len(sent) == 1
+    assert "A 路好价流为空" in sent[0]
+    assert "B 路关键词搜索" in sent[0]
+    assert "24 小时内不重复提醒" in sent[0]
+    saved = watchlist.load_watchlist(str(path))
+    assert saved["meta"]["fetch_alert_at"]
+
+
+def test_handle_search_request_cleans_keyword_condition_words(monkeypatch):
+    queries = []
+    results = [{
+        "title": "雷鸟 雀4 55英寸 4K电视",
+        "price": "¥1399",
+        "url": "u_tv",
+        "brief": "",
+        **_recent_fields(),
+    }]
+
+    def fake_search(query, cookie=""):
+        queries.append(query)
+        return results
+
+    monkeypatch.setattr(app, "search_smzdm_keyword", fake_search)
+    sent = []
+    monkeypatch.setattr(app, "send_tg_message", lambda *a, **kw: sent.append(a[2]) or 1)
+    ok = app.handle_search_request(
+        '{"action":"watch","name":"电视 4K 大于等于55寸","query":"电视 4K 大于等于55寸","ref_price":null,"mode":"auto"}',
+        {"items": [], "notified": {}}, "", "t", "1", "2026-12-29 01:00",
+    )
+    assert ok is True
+    assert queries == ["电视 4K 55"]
+    assert sent and "电视 4K 大于等于55寸" in sent[0]
+
+
+def test_main_keyword_mode_uses_cleaned_b_search_query_and_respects_llm_reserve(monkeypatch):
+    _setup_main_env(monkeypatch)
+    state = {
+        "items": [{"name": "电视 4K 大于等于55寸", "match_mode": "keyword", "ref_price": None, "mode": "auto"}],
+        "notified": {},
+    }
+    monkeypatch.setattr(app, "load_watchlist", lambda: state)
+    monkeypatch.setattr(app, "save_watchlist", lambda s: None)
+    feed = [_candidate(url="u1", title="雷鸟 55英寸 4K电视", price="¥1399")]
+    monkeypatch.setattr(app, "fetch_smzdm_feed_pool", lambda: feed)
+    monkeypatch.setattr(app, "_match_keywords_local", lambda name, pool: pool)
+    monkeypatch.setattr(app, "_match_keywords_local_any", lambda name, pool: pool)
+    search_calls = []
+    monkeypatch.setattr(app, "search_smzdm_keyword", lambda q, c="": search_calls.append(q) or [])
+    monkeypatch.setattr(app, "verify_watchlist_with_llm", lambda *a, **kw: [])
+
+    app.main()
+    assert search_calls == ["电视 4K 55"]
+
+    search_calls.clear()
+    monkeypatch.setattr(app.runtime, "remaining_budget", lambda: 299)
+    app.main()
+    assert search_calls == []
 
 
 def test_main_check_item_without_result_replies_no_deal(monkeypatch):

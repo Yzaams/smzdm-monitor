@@ -73,7 +73,7 @@ def _parse_int_metric(value: Any) -> int:
         return 0
     try:
         return max(0, int(float(str(value).strip())))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 
@@ -398,12 +398,13 @@ def _parse_pub_time_text(raw: str, now: datetime | None = None) -> tuple[str, st
     if not text:
         return "", ""
 
-    # 1. 纯 Unix 时间戳（10 位秒）
-    if re.fullmatch(r"\d{10}", text):
+    # 1. 纯 Unix 时间戳（10 位秒或 13 位毫秒）
+    if re.fullmatch(r"\d{10}|\d{13}", text):
+        seconds = int(text[:10])
         try:
-            dt = datetime.fromtimestamp(int(text), tz=_BJ_TZ)
+            dt = datetime.fromtimestamp(seconds, tz=_BJ_TZ)
             return dt.strftime("%Y-%m-%d %H:%M"), dt.isoformat()
-        except (ValueError, OSError):
+        except (ValueError, OSError, OverflowError):
             return "", ""
 
     # 2. 完整日期时间 YYYY-MM-DD HH:MM(:SS)? 或 YYYY/MM/DD
@@ -455,11 +456,14 @@ def _parse_pub_time_text(raw: str, now: datetime | None = None) -> tuple[str, st
         return dt.strftime("%Y-%m-%d %H:%M"), dt.isoformat()
     for label, delta_days in (("今天", 0), ("昨天", 1), ("前天", 2)):
         if label in text:
-            tm = re.search(r"(\d{1,2}):(\d{2})", text)
+            tm = re.search(r"(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)", text)
             base = now_bj - timedelta(days=delta_days)
             if tm:
-                dt = base.replace(hour=int(tm.group(1)), minute=int(tm.group(2)), second=0, microsecond=0)
-                return dt.strftime("%Y-%m-%d %H:%M"), dt.isoformat()
+                try:
+                    dt = base.replace(hour=int(tm.group(1)), minute=int(tm.group(2)), second=0, microsecond=0)
+                    return dt.strftime("%Y-%m-%d %H:%M"), dt.isoformat()
+                except ValueError:
+                    pass
             return base.strftime("%Y-%m-%d"), base.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
 
     # 4. 月-日 (可选时:分)，例如 12-18 09:30 或 09-12；避免误匹配 YY-MM-DD 片段
@@ -878,9 +882,26 @@ def search_smzdm_keyword(keyword: str, smzdm_cookie: str = "") -> list[dict[str,
         return []
 
 
+_KEYWORD_CONDITION_RE = re.compile(
+    r"(?:大于等于|小于等于|不低于|不高于|不超过|至少|大于|小于|以上|以内|以下|左右|上下)"
+)
+_KEYWORD_SIZE_UNIT_RE = re.compile(r"(?<=\d)\s*(?:英寸|寸)")
+
+
+def normalize_keyword_query(text: str) -> str:
+    """清洗泛查询里的条件词与尺寸单位，并规范中英文/数字之间的空格。"""
+    cleaned = str(text or "")
+    cleaned = _KEYWORD_CONDITION_RE.sub(" ", cleaned)
+    cleaned = _KEYWORD_SIZE_UNIT_RE.sub(" ", cleaned)
+    cleaned = re.sub(r"(?<=[a-zA-Z0-9])(?=[\u4e00-\u9fff])", " ", cleaned)
+    cleaned = re.sub(r"(?<=[\u4e00-\u9fff])(?=[a-zA-Z0-9])", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
 def keyword_tokens(watch_name: str) -> list[str]:
     """把商品名拆成英文/数字词与中文片段，仅用于本地粗筛候选，语义匹配交给 AI。"""
-    cleaned = watch_name or ""
+    cleaned = normalize_keyword_query(watch_name or "")
     tokens = [
         t.lower()
         for t in re.findall(r"[a-zA-Z0-9]+|[\u4e00-\u9fff]{2,}", cleaned)
