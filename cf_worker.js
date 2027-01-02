@@ -466,7 +466,7 @@ function formatModelSelectPrompt(query, options) {
 }
 
 function getPendingModelView(pending) {
-  const original = String(pending?.query || pending?.original || pending?.name || "").trim();
+  const original = String(pending?.query || "").trim();
   const options = buildModelSelectOptions(original, pending?.options);
   const selected = normalizeSelectedIndices(pending?.selected, options.length);
   return { options, selected };
@@ -919,7 +919,7 @@ async function handlePendingWithRetry(env, text, today, initialState, initialSha
     initialState,
     initialSha
   );
-  return { handled: !!result.handled, result, saved: true };
+  return { handled: !!result.handled, result };
 }
 
 function handleModelSelectCallback(state, data, today) {
@@ -1069,7 +1069,7 @@ async function saveWithConflictRetry(env, ops, today, initialState, initialSha) 
     initialState,
     initialSha
   );
-  return { result, saved: true };
+  return { result };
 }
 
 async function updateWatchlistWithRetry(env, mutator, initialState, initialSha) {
