@@ -147,5 +147,16 @@
       "raw_price": "¥1390.52",
       "at": "2026-12-29 15:50"
     }
+  },
+  "pending": {
+    "type": "model_select",
+    "query": "酷态科 6AIR充电器",
+    "ref_price": null,
+    "mode": "auto",
+    "options": [
+      "酷态科 6号 Air 充电器",
+      "酷态科 6号 Air 三体联名版 充电器"
+    ],
+    "expires_at": 1798899962
   }
 }
