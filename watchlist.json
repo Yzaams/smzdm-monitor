@@ -7,6 +7,14 @@
       "ref_price": null,
       "mode": "auto",
       "added_at": "2027-01-02"
+    },
+    {
+      "name": "这个型号只有一款，记住这个关键词就行",
+      "query": "这个型号只有一款，记住这个关键词就行",
+      "match_mode": "model",
+      "ref_price": null,
+      "mode": "auto",
+      "added_at": "2027-01-02"
     }
   ],
   "notified": {
@@ -156,16 +164,5 @@
       "raw_price": "¥1390.52",
       "at": "2026-12-29 15:50"
     }
-  },
-  "pending": {
-    "type": "model_select",
-    "query": "京东京造 P7 Pro",
-    "ref_price": null,
-    "mode": "auto",
-    "options": [
-      "京东京造 JZJV-P7 Pro 颈椎按摩器",
-      "京东京造 JZJB-P7 Pro 按摩披肩"
-    ],
-    "expires_at": 1798899824
   }
 }
