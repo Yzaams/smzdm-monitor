@@ -66,19 +66,22 @@ requirements-dev.txt        # 测试依赖
 | `DEEPSEEK_API_KEY` | 否 | 指令解析备用 `ds`（`deepseek-flash`，仅 Worker 使用） |
 | `SILICONFLOW_API_KEY` | 否 | 指令解析兜底 `sf_glm`（`zai-org/GLM-5.3-Flash`）/ `sf_qwen`（`Qwen/Qwen3-8B`） |
 
-部署 `cf_worker.js` 后，把 Telegram Webhook 指向 Worker 地址并设置相同的 `secret_token`：
+部署 `cf_worker.js` 后，把 Telegram Webhook 指向 Worker 地址并设置相同的 `secret_token`（显式加入 `callback_query` 以支持内联按钮回调；不传 `allowed_updates` 时 Telegram 默认也包含 `callback_query`）：
 
 ```bash
 curl "https://api.telegram.org/bot<TG_BOT_TOKEN>/setWebhook" \
   -d "url=https://<worker>.<subdomain>.workers.dev" \
-  -d "secret_token=<TG_WEBHOOK_SECRET>"
+  -d "secret_token=<TG_WEBHOOK_SECRET>" \
+  -d 'allowed_updates=["message","callback_query"]'
 ```
+
+> 若之前设置 Webhook 时从未显式传过 `allowed_updates`，Telegram 默认已包含 `callback_query`，部署新版 Worker 后无需重设；若曾显式传过不含 `callback_query` 的 `allowed_updates`，需重新执行上面的 `setWebhook`。
 
 ## 使用方式
 
 Telegram 中直接给 Bot 发消息：
 
-- `/add 酷态科10号` / `/add 红米K80 2500以内`：由 Worker 调用模型识别标准子型号（1-5 个），回复编号（或直接输入准确型号）确认后加入监控并回查一次当前价
+- `/add 酷态科10号` / `/add 红米K80 2500以内`：由 Worker 调用模型识别标准子型号，原词固定为第 1 项（去重后候选顺延编号），以 Telegram Inline Keyboard 按钮勾选（可多选）后点「确认收录」写入监控并回查一次当前价；也可直接回复编号（如 `1`、`1 2`、`2,3`、`全部`）或「取消」
 - `/watch 4T NAS 机械硬盘 900元左右`：创建泛需求关键词监控，并立即返回一次当前相关行情（带代表链接，按参考价标注是否在预算内）；以后所有相关好价都会推送（不要求同一型号）
 - `/check 索尼XM5`：直接触发一次当前行情快照查询（结果发送到 Telegram，不加入监控）
 - `/list` / `/del 绿联70W`（模糊匹配，忽略空格/全半角/大小写）/ `/clear` / `/help`
@@ -110,6 +113,7 @@ Telegram 中直接给 Bot 发消息：
 py -3 -m pip install -r requirements.txt -r requirements-dev.txt
 PYTHONDONTWRITEBYTECODE=1 py -3 -m pytest -q
 py -3 smzdm_monitor.py --self-test
+node --test tests/cf_worker.test.mjs
 ```
 
 本地运行不会生成日志/报错文件：日志只输出到终端 stderr，不写文件；pytest 缓存默认关闭（`-p no:cacheprovider`），入口脚本也已禁用 `__pycache__`。
@@ -129,5 +133,5 @@ VS Code 中按 `Ctrl+Shift+B` 可运行 `scripts/vscode-push.py` 一键提交并
 - 关键词粗筛只负责从好价流里圈出少量候选；配件/定金/型号是否匹配等语义判断全部交给大模型。
 - 所有等待与重试都受 `SOFT_DEADLINE_SECONDS` 约束，避免超过工作流超时被强制终止；B 路搜索/等待会至少预留 300 秒给后续 LLM 核价。
 - 本地校验与推送脚本 `scripts/vscode-push.py` 在提交前会拦截未被 `.gitignore` 覆盖的缓存/临时文件，并在推送前依次执行 `py_compile`、`--self-test`、`pytest`（已安装时）和 `cf_worker.js` 语法检查（本机有 node 时）。
-- TG `/add` 录入采用交互式型号确认：Worker 调用模型识别标准子型号（可结合 DeepSeek 联网参考）写入 `watchlist.json` 的 `pending`（10 分钟过期）；用户回复编号确认后写入监控并触发 `check_item` 回查一次当前价。`/watch` 泛需求监控会立即写入清单并触发 `search_request` 返回当前相关行情预览。
+- TG `/add` 录入采用交互式型号确认：Worker 调用模型识别标准子型号（可结合 DeepSeek 联网参考），把原词作为第 1 项、去重后的候选顺延编号写入 `watchlist.json` 的 `pending`（10 分钟过期），并发送带 `☐ / ☑` 勾选按钮的内联键盘；点击按钮通过 `callback_query` 实时切换选中态与「确认收录 (N)」计数，确认后把选中项各自作为独立 `[型号]` 条目去重写入监控（保留 `meta` 等已有字段）并逐项触发 `check_item` 回查一次当前价。`/watch` 泛需求监控会立即写入清单并触发 `search_request` 返回当前相关行情预览。
 - `watchlist.json` 通过 GitHub API / git 提交并发更新：工作流使用 `concurrency` 串行化，Worker 遇到 `sha` 冲突会自动重新读取并重试最多 3 次。

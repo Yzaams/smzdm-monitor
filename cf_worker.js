@@ -93,19 +93,21 @@ function splitMessage(text, limit = TG_MESSAGE_LIMIT) {
   return chunks.length ? chunks : [content.slice(0, limit)];
 }
 
-async function sendTg(token, chatId, text) {
+async function sendTg(token, chatId, text, options = {}) {
   const chunks = splitMessage(text);
   for (let i = 0; i < chunks.length; i++) {
+    const payload = {
+      chat_id: chatId,
+      text: chunks[i],
+      disable_web_page_preview: true,
+    };
+    if (options.reply_markup && i === chunks.length - 1) payload.reply_markup = options.reply_markup;
     const resp = await fetchWithTimeout(
       `https://api.telegram.org/bot${token}/sendMessage`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          text: chunks[i],
-          disable_web_page_preview: true,
-        }),
+        body: JSON.stringify(payload),
       },
       FETCH_TIMEOUT_MS
     );
@@ -116,6 +118,58 @@ async function sendTg(token, chatId, text) {
       );
     }
   }
+}
+
+async function callTgApi(token, method, payload, timeoutMs = FETCH_TIMEOUT_MS) {
+  const resp = await fetchWithTimeout(
+    `https://api.telegram.org/bot${token}/${method}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+    timeoutMs
+  );
+  if (!resp.ok) {
+    const detail = (await resp.text().catch(() => "")).slice(0, 200);
+    throw new Error(`Telegram ${method} 失败 (${resp.status})${detail ? `: ${detail}` : ""}`);
+  }
+  const data = await resp.json().catch(() => null);
+  if (data && data.ok === false) {
+    throw new Error(`Telegram ${method} 失败: ${data.description || "unknown error"}`);
+  }
+  return data;
+}
+
+async function answerCallbackQuery(token, callbackQueryId, text = "", showAlert = false) {
+  const payload = { callback_query_id: callbackQueryId };
+  if (text) {
+    payload.text = text;
+    if (showAlert) payload.show_alert = true;
+  }
+  try {
+    await callTgApi(token, "answerCallbackQuery", payload);
+  } catch (_) {
+    // 回调提示失败不应阻断后续消息编辑
+  }
+}
+
+async function editMessageReplyMarkup(token, chatId, messageId, replyMarkup) {
+  return callTgApi(token, "editMessageReplyMarkup", {
+    chat_id: chatId,
+    message_id: messageId,
+    reply_markup: replyMarkup,
+  });
+}
+
+async function editMessageText(token, chatId, messageId, text, replyMarkup = { inline_keyboard: [] }) {
+  return callTgApi(token, "editMessageText", {
+    chat_id: chatId,
+    message_id: messageId,
+    text,
+    disable_web_page_preview: true,
+    reply_markup: replyMarkup,
+  });
 }
 
 function parseModelJson(raw) {
@@ -303,10 +357,12 @@ function buildModelVariantsPrompt(query, webResults = []) {
 
 用户关键词：${query}${searchBlock}
 规则：
-1. 只列真实存在、在电商平台常见的标准子型号/版本（例如输入「酷态科10号」可列出「酷态科 10号」「酷态科 10号 Air」「酷态科 10号 Plus」「酷态科 10号 Ultra」；输入「海尔 HNS2012」若存在升级款可列出「海尔 HNS2012」「海尔 HNS2012 升级款」）；
+1. 只列真实存在、在电商平台常见的标准子型号/版本（例如输入「酷态科10号」可列出「酷态科 10号 充电宝」「酷态科 10号 Air 充电宝」「酷态科 10号 Plus 充电宝」「酷态科 10号 Ultra 充电宝」；输入「海尔 HNS2012」若存在升级款可列出「海尔 HNS2012 暖风机」「海尔 HNS2012 升级款 暖风机」）；
 2. **严禁**编造不存在的型号，不确定时少列；
-3. 每个型号必须严格格式化为干净的「**品牌 + 型号 (+ 版本后缀) + 品类**」，用空格分隔（例如「酷态科 15号 Air 充电宝」「酷态科 6号 Air 充电器」「酷态科 10号 Plus 充电宝」「海尔 HNS2012 暖风机」）；**去掉宣传绰号、容量/功率修饰、营销词和长标题**（不要留「超级电能棒」「电能柱」「电能卡」「15000mAh」「氮化镓」「价格」「以旧换新」「PLUS会员」「礼盒装」）；
-4. 若输入本身已经非常明确且没有其他常见子型号，只返回它对应的 1 个干净「品牌 + 型号 + 品类」即可。
+3. 每个型号必须严格格式化为干净的「**品牌 + 型号 (+ 版本后缀) + 品类**」，用空格分隔（例如「酷态科 15号 Air 充电宝」「酷态科 6号 Air 充电器」「酷态科 10号 Plus 充电宝」「海尔 HNS2012 暖风机」）；**去掉宣传绰号、营销词和长标题**（不要留「超级电能棒」「电能柱」「电能卡」「氮化镓」「价格」「以旧换新」「PLUS会员」）；
+4. **不要仅因配色、联名版、限定版、礼盒版（如「三体联名版」「礼盒版」「透明色」「黑色」「白色」）就把同一核心规格拆成多个候选**；这些属于同一型号，只列 1 个去掉配色/联名/礼盒等修饰的干净标准型号；
+5. **只有核心规格或产品形态真正不同才列出多个候选**（如 65W vs 100W、Air vs Pro、颈椎按摩器 vs 按摩披肩）；当功率/容量正是区分不同核心规格所必需时保留该规格（如「65W」「100W」），其他宣传性容量/功率修饰去掉；
+6. 若输入本身已经非常明确且没有其他常见子型号或核心差异，只返回它对应的 1 个干净「品牌 + 型号 + 品类」即可。
 
 严格输出合法 JSON：
 {"models":["酷态科 10号 充电宝","酷态科 10号 Air 充电宝","酷态科 10号 Plus 充电宝"]}`;
@@ -339,6 +395,8 @@ async function proposeModelVariantsWithLLM(env, query) {
         const name = String(item || "").trim().slice(0, MAX_NAME_CHARS);
         const k = normalizeNameKey(name);
         if (!name || !k || seen.has(k)) continue;
+        // 同一核心规格的配色/联名/礼盒版本即使模型仍拆开返回，也不重复弹窗
+        if (out.some((existing) => isSameProductName(existing, name))) continue;
         seen.add(k);
         out.push(name);
         if (out.length >= 5) break;
@@ -351,47 +409,130 @@ async function proposeModelVariantsWithLLM(env, query) {
   return [cleanQuery];
 }
 
+function buildModelSelectOptions(original, candidates) {
+  const out = [];
+  const seen = new Set();
+  const push = (value) => {
+    const name = String(value || "").trim().slice(0, MAX_NAME_CHARS);
+    if (!name) return;
+    const key = normalizeNameKey(name) || name;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(name);
+  };
+  // 原词固定作为第 1 项，去重后候选顺延编号
+  push(original);
+  for (const item of Array.isArray(candidates) ? candidates : []) push(item);
+  return out;
+}
+
+function truncateButtonText(value, maxChars = 30) {
+  const s = String(value || "").trim();
+  if (s.length <= maxChars) return s;
+  return s.slice(0, Math.max(1, maxChars - 1)) + "…";
+}
+
+function normalizeSelectedIndices(selected, optionCount) {
+  const nums = Array.isArray(selected) ? selected : [];
+  const out = [];
+  const seen = new Set();
+  for (const raw of nums) {
+    const idx = Number(raw);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= optionCount || seen.has(idx)) continue;
+    seen.add(idx);
+    out.push(idx);
+  }
+  return out.sort((a, b) => a - b);
+}
+
+function buildModelSelectKeyboard(options, selected) {
+  const selectedSet = new Set(normalizeSelectedIndices(selected, options.length));
+  const rows = options.map((name, idx) => [{
+    text: `${selectedSet.has(idx) ? "☑" : "☐"} ${idx + 1}. ${truncateButtonText(name)}`,
+    callback_data: `sel:${idx}`,
+  }]);
+  rows.push([
+    { text: `✅ 确认收录 (${selectedSet.size})`, callback_data: "sel:ok" },
+    { text: "取消", callback_data: "sel:cancel" },
+  ]);
+  return { inline_keyboard: rows };
+}
+
 function formatModelSelectPrompt(query, options) {
-  const lines = [`🤖 根据「${query}」识别到以下常见型号，请回复编号确认：`];
+  const lines = [`🤖 根据「${query}」识别到以下候选型号，请点击按钮勾选（可多选），再点「确认收录」：`];
   options.forEach((name, idx) => lines.push(`${idx + 1}. ${name}`));
-  lines.push(`回复 1-${options.length} 确认（或直接回复你想盯的准确型号），回复「取消」放弃（10 分钟内有效）`);
+  lines.push(`10 分钟内有效；也可直接回复编号（如 1 或 1 2）或「取消」。`);
   return lines.join("\n");
 }
 
-function saveConfirmedModel(state, chosenName, pending, today) {
-  const name = String(chosenName || "").trim().slice(0, MAX_NAME_CHARS);
+function getPendingModelView(pending) {
+  const original = String(pending?.query || pending?.original || pending?.name || "").trim();
+  const options = buildModelSelectOptions(original, pending?.options);
+  const selected = normalizeSelectedIndices(pending?.selected, options.length);
+  return { options, selected };
+}
+
+function isPendingExpired(pending, nowSec = Math.floor(Date.now() / 1000)) {
+  const expiresAt = Number(pending?.expires_at || 0);
+  return expiresAt > 0 && expiresAt < nowSec;
+}
+
+function saveConfirmedModels(state, chosenNames, pending, today) {
+  const list = Array.isArray(chosenNames) ? chosenNames : [chosenNames];
   const requestedRef = pending.ref_price != null && Number(pending.ref_price) > 0 ? Number(pending.ref_price) : null;
-  const existing = findExistingWatchItem(state.items, name);
-  const existingRef = existing && existing.ref_price != null && Number(existing.ref_price) > 0 ? Number(existing.ref_price) : null;
-  const ref = requestedRef != null ? requestedRef : existingRef;
-  const mode = requestedRef != null
-    ? (pending.mode === "strict" ? "strict" : "auto")
-    : (existingRef != null && existing.mode === "strict" ? "strict" : "auto");
-  let targetName = name;
-  let reply = "";
-  if (existing) {
-    targetName = existing.name;
-    existing.query = existing.query || existing.name;
-    existing.match_mode = "model";
-    existing.ref_price = ref;
-    existing.mode = mode;
-    existing.updated_at = today;
-    // 保留原规范名称、参考标题/链接，避免别名重复录入造成丢失
-    reply = `🔄 已更新监控：${formatLine(state.items.indexOf(existing) + 1, existing)}\n正在查询当前什么值得买价格，稍后返回...`;
-  } else {
-    const item = {
-      name,
-      query: name,
-      match_mode: "model",
-      ref_price: ref,
-      mode,
-      added_at: today,
-    };
-    state.items.push(item);
-    reply = `✅ 已收录监控：${formatLine(state.items.length, item)}\n正在查询当前什么值得买价格，稍后返回...`;
+  const requestedMode = pending.mode === "strict" ? "strict" : "auto";
+  const saved = [];
+  const seenKeys = new Set();
+  for (const rawName of list) {
+    const name = String(rawName || "").trim().slice(0, MAX_NAME_CHARS);
+    if (!name) continue;
+    const key = normalizeNameKey(name) || name;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    const existing = findExistingWatchItem(state.items, name);
+    if (existing && saved.some((entry) => entry.item === existing)) continue;
+    const existingRef = existing && existing.ref_price != null && Number(existing.ref_price) > 0 ? Number(existing.ref_price) : null;
+    const ref = requestedRef != null ? requestedRef : existingRef;
+    const mode = requestedRef != null
+      ? requestedMode
+      : (existingRef != null && existing.mode === "strict" ? "strict" : "auto");
+    if (existing) {
+      existing.query = existing.query || existing.name;
+      existing.match_mode = "model";
+      existing.ref_price = ref;
+      existing.mode = mode;
+      existing.updated_at = today;
+      // 保留原规范名称、参考标题/链接，避免别名重复录入造成丢失
+      saved.push({ name: existing.name, item: existing, updated: true });
+    } else {
+      const item = {
+        name,
+        query: name,
+        match_mode: "model",
+        ref_price: ref,
+        mode,
+        added_at: today,
+      };
+      state.items.push(item);
+      saved.push({ name: item.name, item, updated: false });
+    }
+  }
+  if (!saved.length) {
+    return { handled: true, changed: false, replies: ["没有可收录的型号，请重新勾选。"], checkItems: [] };
   }
   delete state.pending;
-  return { handled: true, changed: true, replies: [reply], checkItems: [targetName] };
+  const lines = ["✅ 已收录清单："];
+  saved.forEach((entry, idx) => {
+    const suffix = entry.updated ? "（已更新）" : "";
+    lines.push(`${formatLine(idx + 1, entry.item)}${suffix}`);
+  });
+  lines.push("正在查询当前什么值得买价格，稍后返回...");
+  return {
+    handled: true,
+    changed: true,
+    replies: [lines.join("\n")],
+    checkItems: saved.map((entry) => entry.name),
+  };
 }
 
 async function getWatchlistFromGitHub(env) {
@@ -486,7 +627,8 @@ const PRODUCT_NOISE_TERMS = [
   "超级电能棒", "超级电能柱", "超级电能站", "电能卡片", "电能卡", "电能柱", "电能棒",
   "氮化镓", "快充", "超薄", "轻薄", "便携", "双c口", "双口", "多口", "单口", "三口", "二口", "c口",
   "usb", "type-c", "typec", "pd", "qc", "gan", "套装", "礼盒装", "礼盒", "官方", "正品", "原装",
-  "旗舰", "新款", "升级款", "三体版", "透明色", "黑色", "白色", "蓝色", "单体版", "大功率",
+  "旗舰", "新款", "升级款", "三体版", "三体联名版", "联名版", "联名", "限定版", "限定",
+  "礼盒款", "透明色", "黑色", "白色", "蓝色", "配色", "单体版", "大功率",
   "适用", "苹果", "安卓", "手机", "笔记本", "电脑", "双c", "单c", "双向快充", "超级快充", "版", "号", "代",
 ];
 const PRODUCT_SPEC_RE = /(\d+(?:\.\d+)?)\s*(万)?\s*(毫安时?|mah|tb|t|gb|mb|wh|w|v|a|hz|mm|cm|英寸|寸)(?![a-z])/gi;
@@ -676,12 +818,35 @@ function applyOps(state, ops, today) {
   return { changed, replies, checkItems, modelRequests };
 }
 
+function parseSelectionInput(text, optionCount) {
+  const raw = String(text || "").trim();
+  if (!raw) return null;
+  if (/^(?:全部|全选|all)$/i.test(raw)) {
+    return Array.from({ length: optionCount }, (_, i) => i + 1);
+  }
+  if (!/^\d+(?:[\s,，、;；]+\d+)*$/.test(raw)) return null;
+  const nums = raw.split(/[\s,，、;；]+/).map((s) => parseInt(s, 10));
+  if (!nums.length) return null;
+  if (nums.some((n) => !Number.isInteger(n) || n < 1 || n > optionCount)) return null;
+  return [...new Set(nums)];
+}
+
+function looksLikeNaturalLanguageText(text) {
+  const s = String(text || "").trim();
+  if (!s) return false;
+  if (/[，。？！；,?!;]/.test(s)) return true;
+  if (s.length > 36) return true;
+  if (/^(?:好|好的|好吧|嗯|哦|行|可以|收到|谢谢|ok|okay)[。.!！]?$/i.test(s)) return true;
+  if (/(?:这个|那个|这款|那款|只有一款|只有|就行|即可|记住|关键词|型号|帮我|麻烦|谢谢|可以|不要|不用|不是|只要|收录|勾选|确认|选择|候选|上面|按钮)/.test(s)) return true;
+  return false;
+}
+
+const NATURAL_LANGUAGE_PENDING_HINT = "请直接点击上方按钮勾选确认（或回复编号 / 「取消」）";
+
 function handlePendingMessage(state, text, today) {
   const pending = state.pending;
   if (!pending || typeof pending !== "object") return { handled: false };
-  const nowSec = Math.floor(Date.now() / 1000);
-  const expiresAt = Number(pending.expires_at || 0);
-  if (expiresAt && expiresAt < nowSec) {
+  if (isPendingExpired(pending)) {
     delete state.pending;
     return { handled: true, changed: true, replies: ["⌛ 上一次候选已过期，请重新发送商品名。"] };
   }
@@ -691,19 +856,34 @@ function handlePendingMessage(state, text, today) {
   }
 
   if (pending.type === "model_select") {
-    const options = Array.isArray(pending.options) ? pending.options : [];
-    const num = parsePositiveInt(text);
-    if (num && num >= 1 && num <= options.length) {
-      return saveConfirmedModel(state, options[num - 1], pending, today);
+    const { options } = getPendingModelView(pending);
+    const selection = parseSelectionInput(text, options.length);
+    if (selection) {
+      const chosen = selection.map((n) => options[n - 1]).filter(Boolean);
+      return saveConfirmedModels(state, chosen, pending, today);
+    }
+    if (/^\d+(?:[\s,，、;；]+\d+)*$/.test(String(text || "").trim())) {
+      return {
+        handled: true,
+        changed: false,
+        replies: [`请回复 1-${options.length} 之间的编号，或点击上方按钮勾选确认。`],
+      };
+    }
+    if (looksLikeNaturalLanguageText(text)) {
+      return {
+        handled: true,
+        changed: false,
+        replies: [NATURAL_LANGUAGE_PENDING_HINT],
+      };
     }
     const customName = String(text || "").trim();
     if (customName && !customName.startsWith("/") && customName.length <= MAX_NAME_CHARS) {
-      return saveConfirmedModel(state, customName, pending, today);
+      return saveConfirmedModels(state, [customName], pending, today);
     }
     return {
       handled: true,
       changed: false,
-      replies: [`请回复 1-${options.length} 选择型号，直接输入准确型号，或回复「取消」。`],
+      replies: [NATURAL_LANGUAGE_PENDING_HINT],
     };
   }
 
@@ -740,6 +920,124 @@ async function handlePendingWithRetry(env, text, today, initialState, initialSha
     initialSha
   );
   return { handled: !!result.handled, result, saved: true };
+}
+
+function handleModelSelectCallback(state, data, today) {
+  const pending = state.pending;
+  if (!pending || pending.type !== "model_select") {
+    return { status: "missing", changed: false };
+  }
+  if (isPendingExpired(pending)) {
+    delete state.pending;
+    return { status: "expired", changed: true };
+  }
+  const { options, selected } = getPendingModelView(pending);
+  if (data === "cancel") {
+    delete state.pending;
+    return { status: "cancelled", changed: true };
+  }
+  if (data === "ok") {
+    if (!selected.length) {
+      return { status: "empty", changed: false };
+    }
+    const chosen = selected.map((idx) => options[idx]).filter(Boolean);
+    const result = saveConfirmedModels(state, chosen, pending, today);
+    return { ...result, status: result.changed ? "confirmed" : "empty" };
+  }
+  if (/^\d+$/.test(String(data || ""))) {
+    const idx = Number(data);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= options.length) {
+      return { status: "invalid", changed: false };
+    }
+    const next = new Set(selected);
+    if (next.has(idx)) next.delete(idx);
+    else next.add(idx);
+    pending.options = options;
+    pending.selected = [...next].sort((a, b) => a - b);
+    return {
+      status: "toggled",
+      changed: true,
+      options: pending.options,
+      selected: pending.selected,
+    };
+  }
+  return { status: "invalid", changed: false };
+}
+
+async function handleCallbackQuery(env, chatId, callback, initialState, initialSha, today) {
+  const token = env.TG_BOT_TOKEN;
+  const cbId = callback.id;
+  const messageId = callback?.message?.message_id;
+  const data = String(callback.data || "");
+  if (!data.startsWith("sel:")) {
+    await answerCallbackQuery(token, cbId);
+    return;
+  }
+  const action = data.slice(4);
+  const result = await updateWatchlistWithRetry(
+    env,
+    (state) => handleModelSelectCallback(state, action, today),
+    initialState,
+    initialSha
+  );
+  if (result.status === "toggled") {
+    await answerCallbackQuery(token, cbId);
+    if (messageId != null) {
+      try {
+        await editMessageReplyMarkup(
+          token,
+          chatId,
+          messageId,
+          buildModelSelectKeyboard(result.options, result.selected)
+        );
+      } catch (_) {
+        // 消息过旧等情况忽略编辑失败
+      }
+    }
+    return;
+  }
+  if (result.status === "empty") {
+    await answerCallbackQuery(token, cbId, "请先至少勾选一项", true);
+    return;
+  }
+  if (result.status === "missing" || result.status === "expired") {
+    await answerCallbackQuery(token, cbId, "候选已过期，请重新发送商品名。", true);
+    if (messageId != null) {
+      try {
+        await editMessageReplyMarkup(token, chatId, messageId, { inline_keyboard: [] });
+      } catch (_) {
+        // 忽略旧消息无法编辑的情况
+      }
+    }
+    return;
+  }
+  if (result.status === "cancelled") {
+    await answerCallbackQuery(token, cbId);
+    if (messageId != null) {
+      try {
+        await editMessageText(token, chatId, messageId, "已取消。", { inline_keyboard: [] });
+      } catch (_) {
+        await sendTg(token, chatId, "已取消。").catch(() => {});
+      }
+    }
+    return;
+  }
+  if (result.status === "confirmed") {
+    await answerCallbackQuery(token, cbId);
+    const text = (result.replies || []).join("\n");
+    if (messageId != null) {
+      try {
+        await editMessageText(token, chatId, messageId, text, { inline_keyboard: [] });
+      } catch (_) {
+        await sendTg(token, chatId, text).catch(() => {});
+      }
+    }
+    for (const checkItem of result.checkItems || []) {
+      await triggerCheckItem(env, checkItem);
+    }
+    return;
+  }
+  await answerCallbackQuery(token, cbId, "该选项已失效", true);
 }
 
 function getChinaToday() {
@@ -884,19 +1182,27 @@ function parseSlashArg(raw) {
 }
 
 async function startModelSelectFlow(env, chatId, req, initialState, initialSha) {
-  const options = await proposeModelVariantsWithLLM(env, req.query || req.name);
+  const original = String(req.query || req.name || "").trim();
+  const candidates = await proposeModelVariantsWithLLM(env, original);
+  const options = buildModelSelectOptions(original, candidates);
   await updateWatchlistWithRetry(env, (state) => {
     state.pending = {
       type: "model_select",
-      query: req.query || req.name,
+      query: original,
+      options,
+      selected: [],
       ref_price: req.ref_price ?? null,
       mode: req.mode === "strict" ? "strict" : "auto",
-      options,
       expires_at: Math.floor(Date.now() / 1000) + PENDING_TTL_SECONDS,
     };
     return { changed: true, replies: [] };
   }, initialState, initialSha);
-  await sendTg(env.TG_BOT_TOKEN, chatId, formatModelSelectPrompt(req.query || req.name, options));
+  await sendTg(
+    env.TG_BOT_TOKEN,
+    chatId,
+    formatModelSelectPrompt(original, options),
+    { reply_markup: buildModelSelectKeyboard(options, []) }
+  );
 }
 
 const HELP_TEXT =
@@ -1077,6 +1383,35 @@ export default {
     }
 
     const update = await request.json().catch(() => null);
+
+    const callback = update?.callback_query;
+    if (callback) {
+      const callbackChatId = String(callback?.message?.chat?.id || callback?.from?.id || "");
+      if (callbackChatId !== String(env.TG_CHAT_ID)) return new Response("OK", { status: 200 });
+      if (isDuplicateUpdate(update?.update_id)) return new Response("OK", { status: 200 });
+      ctx.waitUntil((async () => {
+        try {
+          const { state, sha } = await getWatchlistFromGitHub(env);
+          const today = getChinaToday();
+          await handleCallbackQuery(env, callbackChatId, callback, state, sha, today);
+        } catch (err) {
+          try {
+            if (callback.id) {
+              await answerCallbackQuery(env.TG_BOT_TOKEN, callback.id, "处理失败，请重试", true);
+            }
+            await sendTg(
+              env.TG_BOT_TOKEN,
+              callbackChatId,
+              `⚠️ 处理回调出错：${err && err.message ? err.message : err}`
+            );
+          } catch (_) {
+            // Telegram 也不可用时只能放弃
+          }
+        }
+      })());
+      return new Response("OK", { status: 200 });
+    }
+
     const msg = update?.message;
     const chatId = String(msg?.chat?.id || "");
     const text = String(msg?.text || "").trim().slice(0, MAX_INPUT_CHARS);
